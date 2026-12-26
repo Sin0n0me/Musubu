@@ -30,7 +30,9 @@ impl<'a> Resolver<'a> {
                     ty,
                     &mut BTreeSet::new(),
                 )?;
-                if !match_coverage::useful(&patterns, &pattern, ty) {
+                if !match_coverage::useful(&patterns, &pattern, ty)
+                    .map_err(|e| e.at(arm.pattern.span))?
+                {
                     return Err(
                         enum_error("unreachable match arm".to_string()).at(arm.pattern.span)
                     );
@@ -60,7 +62,9 @@ impl<'a> Resolver<'a> {
                 body: body.hir,
             });
         }
-        if match_coverage::useful(&patterns, &HIRMatchPattern::Wildcard, ty) {
+        if match_coverage::useful(&patterns, &HIRMatchPattern::Wildcard, ty)
+            .map_err(|e| e.at(value.span))?
+        {
             return Err(enum_error(format!(
                 "non-exhaustive match for {ty}; add the missing variants or `_`"
             ))

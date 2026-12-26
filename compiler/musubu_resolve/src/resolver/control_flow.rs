@@ -97,7 +97,8 @@ fn expression_flow(expr: &HIRExpression) -> Flow {
             })
         }
         HIRExpression::Field { parent, .. } => expression_flow(parent),
-        HIRExpression::Store { value, .. }
+        HIRExpression::Unary { operand: value, .. }
+        | HIRExpression::Store { value, .. }
         | HIRExpression::StoreField { value, .. }
         | HIRExpression::ArrayRepeat { value, .. } => expression_flow(value),
         HIRExpression::BinOp { lhs, rhs, .. }

@@ -92,7 +92,7 @@ impl PackratAndPrattParser {
                     span,
                 })
                 .make_node(span) else {
-                    unreachable!()
+                    return Err(ParseError::UnexpectedAST);
                 };
                 value
             };

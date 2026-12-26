@@ -3,17 +3,14 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{rc::Rc, string::ToString, vec::Vec};
+use alloc::{rc::Rc, string::ToString};
 use musubu_ast::{ASTNode, FunctionParam, Item, Pattern, Visibility};
 use musubu_span::Spanned;
 
 impl PackratAndPrattParser {
     // Function ::= `fn` IDENTIFIER `(` elseFunctionParameters? `)` FunctionReturnType? ( BlockExpression | `;` )
     pub(in crate::parser) fn parse_function(&mut self) -> ParseResult {
-        let key = self.make_key("Function");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "Function");
 
         // `fn`
         let keyword = self.tokens.get_keyword().ok_or(ParseError::NotMatch)?;
@@ -46,10 +43,11 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|node| {
                 let ASTNode::FunctionParameters(params) = node.as_ref().clone() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                params
+                Ok(params)
             })
+            .transpose()?
             .unwrap_or_default();
 
         // `)`
@@ -64,17 +62,18 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|node| {
                 let ASTNode::Type(return_type) = node.as_ref().clone() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                return_type
-            });
+                Ok(return_type)
+            })
+            .transpose()?;
 
         // ( BlockExpression | `;` )
         let Ok(body) = self.parse_block_expression() else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let Some(ASTNode::Expression(expr)) = body.get_node().as_deref().cloned() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         let span = self.make_span(&key);
@@ -98,62 +97,22 @@ impl PackratAndPrattParser {
 
     // FunctionParameters ::= FunctionParam (`,` FunctionParam)* `,`?
     fn parse_function_parameters(&mut self) -> ParseResult {
-        let key = self.make_key("FunctionParameters");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-
-        // FunctionParam
-        let Ok(first_param) = self.get_node(Self::parse_function_param) else {
-            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
-        };
-
-        // (`,` FunctionParam)*
-        let params = self.zero_or_more(|parser: &mut Self| -> ParseResult {
-            let Some(MusubuOperator::Comma) = parser.tokens.get_operator() else {
-                return Err(ParseError::NotMatch);
-            };
-            parser.tokens.next();
-            parser.parse_function_param()
+        let key = rule_key!(self, "FunctionParameters");
+        let values = self.comma_separated(Self::parse_function_param, |node| match node {
+            ASTNode::FunctionParameter(value) => Some(value.clone()),
+            _ => None,
         });
-        let mut params = params
-            .into_iter()
-            .map(|memo| {
-                let Some(node) = memo.get_node() else {
-                    unreachable!();
-                };
-                node
-            })
-            .collect::<Vec<_>>();
-
-        // 結合
-        params.insert(0, first_param);
-
-        // 変換
-        let params = params
-            .into_iter()
-            .map(|node| {
-                let ASTNode::FunctionParameter(param) = node.as_ref() else {
-                    unreachable!()
-                };
-                param.clone()
-            })
-            .collect::<Vec<_>>();
-
-        // `,`?
-        if let Some(MusubuOperator::Comma) = self.tokens.get_operator() {
-            self.tokens.next();
+        match values {
+            Ok(values) => {
+                self.make_memo_from_node(key, Rc::new(ASTNode::FunctionParameters(values)))
+            }
+            Err(error) => self.make_memo_from_result(key, Err(error)),
         }
-
-        self.make_memo_from_node(key, Rc::new(ASTNode::FunctionParameters(params)))
     }
 
     // FunctionParam ::= ( FunctionParamPattern | Type )
     fn parse_function_param(&mut self) -> ParseResult {
-        let key = self.make_key("FunctionParam");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "FunctionParam");
 
         let Ok(result) = self.or([Self::parse_function_param_pattern, Self::parse_type]) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
@@ -175,7 +134,7 @@ impl PackratAndPrattParser {
                 span,
             },
             ASTNode::FunctionParameter(param) => param,
-            _ => unreachable!(),
+            _ => return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST)),
         };
 
         self.make_memo_from_node(key, Rc::new(ASTNode::FunctionParameter(param)))
@@ -183,10 +142,7 @@ impl PackratAndPrattParser {
 
     // FunctionParamPattern ::= PatternNoTopAlt `:` ( Type | `...` )
     fn parse_function_param_pattern(&mut self) -> ParseResult {
-        let key = self.make_key("FunctionParamPattern");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "FunctionParamPattern");
 
         // PatternNoTopAlt
         let Ok(result) = self.parse_pattern_no_top_alt() else {
@@ -196,7 +152,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Pattern(pattern) = node else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         // `:`
@@ -214,7 +170,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Type(param_type) = node else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         self.make_memo_from(
@@ -228,10 +184,7 @@ impl PackratAndPrattParser {
 
     // FunctionReturnType ::= `->` Type
     fn parse_function_return_type(&mut self) -> ParseResult {
-        let key = self.make_key("FunctionReturnType");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "FunctionReturnType");
 
         // `->`
         let symbol = self.tokens.get_operator().ok_or(ParseError::NotMatch)?;

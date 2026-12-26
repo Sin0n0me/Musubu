@@ -9,6 +9,7 @@ use crate::{errors::ParseError, lexer::musubu_keywords::MusubuKeyword};
 pub struct MusubuToken {
     pub token_kind: MusubuTokenKind,
     pub position: usize,
+    pub end: usize,
 }
 
 #[derive(Debug, Hash, Clone, Eq, PartialEq)]

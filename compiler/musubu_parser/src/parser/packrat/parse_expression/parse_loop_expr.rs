@@ -3,15 +3,41 @@ use crate::{
     lexer::musubu_keywords::MusubuKeyword,
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use musubu_ast::{ASTNode, LoopExpr};
+use musubu_ast::{ASTNode, Expression, LoopExpr};
 
 impl PackratAndPrattParser {
+    // LoopExpression ::= LoopLabel? (
+    //                    InfiniteLoopExpression
+    //                  | PredicateLoopExpression
+    //                  | PredicatePatternLoopExpression
+    //                  | IteratorLoopExpression
+    //                  | LabelBlockExpression
+    //                   )
+    pub(super) fn parse_loop_expression(&mut self) -> ParseResult {
+        let key = rule_key!(self, "LoopExpression");
+
+        let result = match self.tokens.get_keyword() {
+            Some(MusubuKeyword::Loop) => self.parse_infinite_loop_expression(),
+            Some(MusubuKeyword::While) => self.parse_predicate_loop_expression(),
+            Some(MusubuKeyword::For) => self.parse_iterator_loop_expression(),
+            _ => Err(ParseError::NotMatch),
+        };
+        let Ok(result) = result else {
+            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
+        };
+        let Some(node) = result.get_node().as_deref().cloned() else {
+            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
+        };
+        let ASTNode::Loop(loop_expr) = node else {
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
+        };
+
+        self.make_memo_from(key, Expression::Loop(loop_expr))
+    }
+
     // InfiniteLoopExpression ::= `loop` BlockExpression
-    pub(super) fn parse_infinite_loop_expression(&mut self) -> ParseResult {
-        let key = self.make_key("InfiniteLoopExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+    fn parse_infinite_loop_expression(&mut self) -> ParseResult {
+        let key = rule_key!(self, "InfiniteLoopExpression");
 
         // `loop`
         if !matches!(self.tokens.get_keyword(), Some(MusubuKeyword::Loop)) {
@@ -27,18 +53,15 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Expression(body) = node.as_ref().clone() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         self.make_memo_from(key, LoopExpr::Loop { body })
     }
 
     // PredicateLoopExpression ::= `while` Expression BlockExpression
-    pub(super) fn parse_predicate_loop_expression(&mut self) -> ParseResult {
-        let key = self.make_key("PredicateLoopExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+    fn parse_predicate_loop_expression(&mut self) -> ParseResult {
+        let key = rule_key!(self, "PredicateLoopExpression");
 
         // `while`
         if !matches!(self.tokens.get_keyword(), Some(MusubuKeyword::While)) {
@@ -54,7 +77,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Expression(condition) = node.as_ref().clone() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         // BlockExpression
@@ -65,18 +88,15 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Expression(body) = node.as_ref().clone() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         self.make_memo_from(key, LoopExpr::While { body, condition })
     }
 
     // IteratorLoopExpression ::= `for` Pattern `in` BlockExpression
-    pub(super) fn parse_iterator_loop_expression(&mut self) -> ParseResult {
-        let key = self.make_key("IteratorLoopExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+    fn parse_iterator_loop_expression(&mut self) -> ParseResult {
+        let key = rule_key!(self, "IteratorLoopExpression");
 
         // `for`
         if !matches!(self.tokens.get_keyword(), Some(MusubuKeyword::For)) {

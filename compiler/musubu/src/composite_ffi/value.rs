@@ -34,6 +34,33 @@ fn numeric(ty: &PrimitiveType) -> bool {
 }
 
 impl HostValue {
+    pub(super) fn enumeration(
+        name: String,
+        variant: String,
+        fields: Vec<Self>,
+    ) -> Result<Self, String> {
+        // Host descriptors can be constructed before a signature is available.
+        // Bound recursive clone/drop even for values never passed to the VM.
+        const MAX_ENUM_DEPTH: usize = 64;
+        fn fits(value: &HostValue, remaining: usize) -> bool {
+            match value {
+                HostValue::Plain(_) => true,
+                HostValue::Enum { fields, .. } => {
+                    remaining > 0 && fields.iter().all(|field| fits(field, remaining - 1))
+                }
+            }
+        }
+        let value = Self::Enum {
+            name,
+            variant,
+            fields,
+        };
+        if !fits(&value, MAX_ENUM_DEPTH) {
+            return Err(String::from("enum nesting limit exceeded"));
+        }
+        Ok(value)
+    }
+
     pub(super) fn vector(elements: &[MusubuValue]) -> Result<Self, String> {
         if elements.is_empty() || u32::try_from(elements.len()).is_err() {
             return Err(String::from(
@@ -68,7 +95,7 @@ impl HostValue {
             type_kind,
         } = column_type.clone()
         else {
-            unreachable!();
+            return Err(String::from("invalid matrix column type"));
         };
         let columns = columns
             .into_iter()

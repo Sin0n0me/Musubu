@@ -184,6 +184,24 @@ impl<'a> Resolver<'a> {
         &mut self,
         expression: &Spanned<&'a Expression>,
     ) -> ResolveResult<Lowered<HIRExpression>> {
+        // Nested operator chains can have a deeper tree than the parser call stack.
+        const MAX_EXPRESSION_DEPTH: usize = 96;
+        if self.expression_depth >= MAX_EXPRESSION_DEPTH {
+            return Err(ResolveError::Unsupported {
+                feature: "expression nesting limit exceeded",
+            }
+            .at(expression.span));
+        }
+        self.expression_depth += 1;
+        let result = self.resolve_expression_inner(expression);
+        self.expression_depth -= 1;
+        result
+    }
+
+    fn resolve_expression_inner(
+        &mut self,
+        expression: &Spanned<&'a Expression>,
+    ) -> ResolveResult<Lowered<HIRExpression>> {
         let diagnostic_span = expression.span;
         (|| {
             let lowered = match expression.get_node() {
@@ -203,6 +221,19 @@ impl<'a> Resolver<'a> {
                         });
                     };
                     Lowered { type_symbol, hir }
+                }
+                Expression::Unary { operator, operand } => {
+                    let operand = self.resolve_expression(&operand.as_ref_spanned())?;
+                    let type_symbol = self
+                        .type_checker
+                        .check_unary_operator(operator, operand.type_symbol)?;
+                    Lowered {
+                        type_symbol,
+                        hir: HIRExpression::Unary {
+                            op: operator.clone(),
+                            operand: alloc::boxed::Box::new(operand.hir),
+                        },
+                    }
                 }
                 Expression::Binary {
                     left,

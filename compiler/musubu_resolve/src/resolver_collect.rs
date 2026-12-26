@@ -9,6 +9,36 @@ use musubu_primitive::{EnumVariantKind, PrimitiveType, ToPrimitiveType};
 use musubu_scope::TypeSymbol;
 use musubu_span::{Spanned, SpannedAsRef};
 
+// Named types store their expanded fields by value. Check both declaration orders
+// and repeated dependencies before building the owning struct or enum.
+const MAX_TYPE_DEPTH: usize = 64;
+const MAX_TYPE_NODES: usize = 16384;
+
+fn type_limit() -> ResolveError {
+    ResolveError::Unsupported {
+        feature: "type expansion limit exceeded",
+    }
+}
+
+fn check_type_size(ty: &PrimitiveType, depth: usize, remaining: &mut usize) -> ResolveResult<()> {
+    if depth >= MAX_TYPE_DEPTH || *remaining == 0 {
+        return Err(type_limit());
+    }
+    *remaining -= 1;
+    let mut check = |child: &PrimitiveType| check_type_size(child, depth + 1, remaining);
+    match ty {
+        PrimitiveType::Tuple { elements } => elements.iter().try_for_each(check),
+        PrimitiveType::NamedStruct { fields, .. } => {
+            fields.iter().try_for_each(|(_, ty)| check(ty))
+        }
+        PrimitiveType::NamedEnum { variants, .. } => variants
+            .iter()
+            .flat_map(|variant| &variant.fields)
+            .try_for_each(|(_, ty)| check(ty)),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct SymbolCollector<'a> {
     collector: BTreeSet<&'a str>,
@@ -110,6 +140,9 @@ impl<'a> Resolver<'a> {
             ASTNode::Item { item, .. } if matches!(&item.node, Item::Struct { name: n, .. } | Item::Enumeration { name: n, .. } if n == name) => Some(item),
             _ => None,
         }) else { return Ok(()); };
+        if visiting.len() >= MAX_TYPE_DEPTH {
+            return Err(type_limit().at(item.span));
+        }
         if !visiting.insert(name) {
             return Err(ResolveError::InvalidStruct {
                 message: alloc::format!("recursive type `{name}` has infinite size"),
@@ -204,10 +237,13 @@ impl<'a> Resolver<'a> {
         name: &'a str,
         fields: &'a [Spanned<StructField>],
     ) -> ResolveResult<()> {
+        let mut remaining = MAX_TYPE_NODES;
         let mut struct_item = StructItem::new(name);
         for field in fields {
             let field = &field.node;
             let field_type = self.import_type(field.field_type.as_ref_spanned())?;
+            check_type_size(&field_type.type_kind, 1, &mut remaining)
+                .map_err(|e| e.at(field.field_type.span))?;
             struct_item.add_field(&field.name, field_type)?;
         }
 
@@ -252,6 +288,7 @@ impl<'a> Resolver<'a> {
         enum_name: &'a str,
         items: &'a [Spanned<musubu_ast::EnumItem>],
     ) -> ResolveResult<()> {
+        let mut remaining = MAX_TYPE_NODES;
         let mut enum_item = musubu_name_space::EnumItem::new(enum_name);
         for item in items {
             let (name, kind, fields) = match &item.node {
@@ -269,6 +306,7 @@ impl<'a> Resolver<'a> {
             enum_item.variant_kinds.insert(name, kind);
             for field in fields {
                 let ty = self.import_type(field.node.field_type.as_ref_spanned())?;
+                check_type_size(&ty.type_kind, 1, &mut remaining).map_err(|e| e.at(field.span))?;
                 enum_item
                     .add_variant_field(name, &field.node.name, ty)
                     .map_err(|error| ResolveError::from(error).at(field.span))?;

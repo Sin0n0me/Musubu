@@ -3,16 +3,13 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{rc::Rc, string::ToString, vec, vec::Vec};
+use alloc::{rc::Rc, string::ToString, vec::Vec};
 use musubu_ast::{ASTNode, EnumItem, Item, Visibility};
 
 impl PackratAndPrattParser {
     // Enumeration ::= `enum` IDENTIFIER GenericParams? WhereClause? `{` EnumItems? `}`
     pub(in crate::parser) fn parse_enumeration(&mut self) -> ParseResult {
-        let key = self.make_key("Enumeration");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "Enumeration");
 
         // `enum`
         if !matches!(self.tokens.get_keyword(), Some(MusubuKeyword::Enum)) {
@@ -39,10 +36,11 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|kind| {
                 let ASTNode::EnumItems(items) = kind.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                items.clone()
+                Ok(items.clone())
             })
+            .transpose()?
             .unwrap_or_default();
 
         if self.tokens.get_operator() != Some(&MusubuOperator::RightBrace) {
@@ -57,55 +55,20 @@ impl PackratAndPrattParser {
 
     // EnumItems ::= EnumItem ( `,` EnumItem )* `,`?
     fn parse_enum_items(&mut self) -> ParseResult {
-        let key = self.make_key("EnumItems");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-
-        let Ok(first) = self.get_node(Self::parse_enum_item) else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-
-        let mut items = vec![first];
-
-        let rest = self.zero_or_more(|parser: &mut Self| {
-            if let Some(MusubuOperator::Comma) = parser.tokens.get_operator() {
-                parser.tokens.next();
-            } else {
-                return Err(ParseError::NotMatch);
-            }
-            parser.parse_enum_item()
+        let key = rule_key!(self, "EnumItems");
+        let values = self.comma_separated(Self::parse_enum_item, |node| match node {
+            ASTNode::EnumItem(value) => Some(value.clone()),
+            _ => None,
         });
-
-        for memo in rest {
-            if let Some(kind) = memo.get_node() {
-                items.push(kind);
-            }
+        match values {
+            Ok(values) => self.make_memo_from_node(key, Rc::new(ASTNode::EnumItems(values))),
+            Err(error) => self.make_memo_from_result(key, Err(error)),
         }
-
-        if self.tokens.get_operator() == Some(&MusubuOperator::Comma) {
-            self.tokens.next();
-        }
-        let items = items
-            .into_iter()
-            .filter_map(|kind| {
-                if let ASTNode::EnumItem(item) = kind.as_ref() {
-                    Some(item.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        self.make_memo_from_node(key, Rc::new(ASTNode::EnumItems(items)))
     }
 
     // EnumItem ::= Visibility? IDENTIFIER ( EnumItemTuple | EnumItemStruct )? EnumItemDiscriminant?
     fn parse_enum_item(&mut self) -> ParseResult {
-        let key = self.make_key("EnumItem");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "EnumItem");
 
         let name = self
             .tokens
@@ -174,10 +137,7 @@ impl PackratAndPrattParser {
 
     // EnumItemStruct ::= `{` StructFields? `}`
     fn parse_enum_item_struct(&mut self) -> ParseResult {
-        let key = self.make_key("EnumItemStruct");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "EnumItemStruct");
 
         if self.tokens.get_operator() != Some(&MusubuOperator::LeftBrace) {
             return self.make_memo_from_result(key, Err(ParseError::Expected { rule: "`{`" }));

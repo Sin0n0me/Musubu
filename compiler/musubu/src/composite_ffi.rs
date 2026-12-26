@@ -56,7 +56,7 @@ unsafe fn children(
 unsafe fn write_result<T>(
     engine: *mut MusubuEngine,
     output: *mut T,
-    operation: impl FnOnce(&MusubuEngine) -> Result<T, String>,
+    operation: impl FnOnce(&MusubuEngine) -> Result<T, String> + std::panic::UnwindSafe,
 ) -> bool {
     let Some(engine) = (unsafe { engine.as_mut() }) else {
         return false;
@@ -65,7 +65,7 @@ unsafe fn write_result<T>(
     let result = if output.is_null() {
         Err(String::from("output must not be null"))
     } else {
-        operation(engine)
+        crate::runtime_result(|| operation(engine))
     };
     match result {
         Ok(value) => {
@@ -159,11 +159,11 @@ pub unsafe extern "C" fn value_create_enum(
 ) -> bool {
     unsafe {
         write_result(engine, output, |_| {
-            Ok(MusubuValueHandle::owned(HostValue::Enum {
-                name: String::from(text(type_name, type_length)?),
-                variant: String::from(text(variant, variant_length)?),
-                fields: children(fields, count)?,
-            }))
+            Ok(MusubuValueHandle::owned(HostValue::enumeration(
+                String::from(text(type_name, type_length)?),
+                String::from(text(variant, variant_length)?),
+                children(fields, count)?,
+            )?))
         })
     }
 }

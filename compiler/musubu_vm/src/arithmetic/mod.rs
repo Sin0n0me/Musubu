@@ -4,6 +4,34 @@ mod matrices;
 mod vectors;
 
 impl VM<'_> {
+    pub(super) fn eval_unary(op: &UnaryOperator, operand: &Value) -> VMResult<Value> {
+        use Integer::*;
+        use UnaryOperator::*;
+        // Negation is -x (preserving floating signed zero). Integer !x flips all bits at the original width.
+        let negate =
+            |value: Option<Integer>| value.map(Value::Integer).ok_or(VMError::ArithmeticOverflow);
+        match (op, operand) {
+            (Negate, Value::Float(Float::Float32(x))) => Ok(Value::Float(Float::Float32(-x))),
+            (Negate, Value::Float(Float::Float64(x))) => Ok(Value::Float(Float::Float64(-x))),
+            (Negate, Value::Integer(Int8(x))) => negate(x.checked_neg().map(Int8)),
+            (Negate, Value::Integer(Int16(x))) => negate(x.checked_neg().map(Int16)),
+            (Negate, Value::Integer(Int32(x))) => negate(x.checked_neg().map(Int32)),
+            (Negate, Value::Integer(Int64(x))) => negate(x.checked_neg().map(Int64)),
+            (Not, Value::Bool(x)) => Ok(Value::Bool(!x)),
+            (Not, Value::Integer(x)) => Ok(Value::Integer(match x {
+                Int8(x) => Int8(!x),
+                Int16(x) => Int16(!x),
+                Int32(x) => Int32(!x),
+                Int64(x) => Int64(!x),
+                Uint8(x) => Uint8(!x),
+                Uint16(x) => Uint16(!x),
+                Uint32(x) => Uint32(!x),
+                Uint64(x) => Uint64(!x),
+            })),
+            _ => Err(VMError::InvalidOperand),
+        }
+    }
+
     pub(super) fn eval_binop(op: &BinaryOperator, l: &Value, r: &Value) -> VMResult<Value> {
         if let (Value::Integer(a), Value::Integer(b)) = (l, r) {
             return checked_integer(op, a, b).map(Value::Integer);

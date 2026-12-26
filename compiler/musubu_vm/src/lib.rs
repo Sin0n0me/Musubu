@@ -160,6 +160,9 @@ impl<'a> VM<'a> {
             Instruction::Move { dst, src } => {
                 frame.registers[dst.0] = frame.registers[src.0].clone();
             }
+            Instruction::Unary { dst, op, operand } => {
+                frame.registers[dst.0] = Self::eval_unary(op, &frame.registers[operand.0])?;
+            }
             Instruction::BinOp { dst, op, lhs, rhs } => {
                 let l = &frame.registers[lhs.0];
                 let r = &frame.registers[rhs.0];
@@ -237,10 +240,21 @@ impl<'a> VM<'a> {
                 };
             }
             Instruction::RepeatArray { dst, value, count } => {
-                let value = frame.registers[value.0].clone();
+                let value = &frame.registers[value.0];
+                let count = *count as usize;
+                // Expanded slots = repeat count * (the element itself + all owned children).
+                const MAX_REPEAT_SLOTS: usize = 1_000_000;
+                if count > MAX_REPEAT_SLOTS / value_slots(value) {
+                    return Err(VMError::ArraySizeLimitExceeded);
+                }
+                let mut elements = Vec::new();
+                elements
+                    .try_reserve_exact(count)
+                    .map_err(|_| VMError::ArraySizeLimitExceeded)?;
+                elements.resize(count, value.clone());
                 frame.registers[dst.0] = Value::Array {
                     element_type: value.to_type(),
-                    elements: vec![value; *count as usize],
+                    elements,
                 };
             }
             Instruction::MakeRange {
@@ -307,4 +321,28 @@ impl<'a> VM<'a> {
         frame.function_id = func_id;
         Ok(frame)
     }
+}
+
+fn value_slots(value: &Value) -> usize {
+    let children = match value {
+        Value::Array { elements, .. }
+        | Value::Tuple {
+            fields: elements, ..
+        }
+        | Value::Struct {
+            fields: elements, ..
+        }
+        | Value::Enum {
+            fields: elements, ..
+        } => elements
+            .iter()
+            .map(value_slots)
+            .fold(0usize, usize::saturating_add),
+        Value::Vector(vector) => vector.component_count(),
+        Value::Matrix(matrix) => matrix
+            .column_count()
+            .saturating_mul(matrix.column_len(0).unwrap_or_default().saturating_add(1)),
+        _ => 0,
+    };
+    children.saturating_add(1)
 }

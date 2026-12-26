@@ -5,10 +5,7 @@ use musubu_ast::{ArrayElements, Expression};
 
 impl PackratAndPrattParser {
     pub(super) fn parse_array_expression(&mut self) -> ParseResult {
-        let key = self.make_key("ArrayExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "ArrayExpression");
         self.tokens.next();
         let allowed = self.allow_struct_literal;
         self.allow_struct_literal = true;

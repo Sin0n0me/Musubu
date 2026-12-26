@@ -1,3 +1,20 @@
+// A failed alternative must remain a failure when revisited during backtracking.
+macro_rules! rule_key {
+    ($parser:expr, $rule:literal) => {{
+        if $parser.limit_position.is_some() {
+            return Err(ParseError::Recursed);
+        }
+        let key = $parser.make_key($rule);
+        if let Some(cached) = $parser.get_memo(&key) {
+            return match cached {
+                crate::parser::packrat::MemoResult::Match { .. } => Ok(cached),
+                _ => Err(ParseError::NotMatch),
+            };
+        }
+        key
+    }};
+}
+
 mod parse_collection;
 mod parse_expression;
 mod parse_item;
@@ -65,6 +82,8 @@ impl MemoResult {
 #[derive(Debug)]
 pub(crate) struct PackratAndPrattParser {
     allow_struct_literal: bool,
+    nesting: usize,
+    limit_position: Option<usize>,
     memo: IndexMap<MemoKey, MemoResult>,
     tokens: TokenStream,
     max_read_position: usize,
@@ -74,15 +93,12 @@ pub(crate) struct PackratAndPrattParser {
 
 pub(crate) type ParseResult = Result<MemoResult, ParseError>;
 
-// TODO マクロで共通処理を纏める
-//
-// 仕様上想定していない場合には unreachable! マクロを使用
-// それ以外コンパイルエラーとして Err を返す
-//
 impl PackratAndPrattParser {
     pub fn new(tokens: TokenStream) -> Self {
         Self {
             allow_struct_literal: true,
+            nesting: 0,
+            limit_position: None,
             memo: make_index_map(),
             tokens,
             max_read_position: 0,
@@ -103,12 +119,44 @@ impl PackratAndPrattParser {
             let result = self
                 .parse_item()
                 .and_then(|memo| memo.get_node().ok_or(ParseError::UnexpectedAST));
+            // Backtracking must never turn a resource limit into a successful alternative.
+            if let Some(index) = self.limit_position {
+                return Err(ParseError::Located {
+                    start: self
+                        .tokens
+                        .get_from_index(index)
+                        .map_or(self.tokens.source_end(), |t| t.position),
+                    end: self.tokens.token_end(index),
+                    error: alloc::boxed::Box::new(ParseError::Recursed),
+                });
+            }
             let item = result.map_err(|error| self.diagnostic(error))?;
 
             ast_items.push(item);
         }
 
         Ok(ast_items)
+    }
+
+    fn nesting_error(&mut self) -> ParseError {
+        self.limit_position
+            .get_or_insert(self.tokens.get_position());
+        ParseError::Recursed
+    }
+
+    // Bound recursive grammar edges, including those outside Pratt parsing (e.g. else if).
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        const MAX_NESTING: usize = 36;
+        if self.nesting >= MAX_NESTING || self.limit_position.is_some() {
+            return Err(self.nesting_error());
+        }
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
     }
 
     fn diagnostic(&mut self, error: ParseError) -> ParseError {
@@ -147,58 +195,15 @@ impl PackratAndPrattParser {
         }
     }
 
-    // Item ::= VisItem
     fn parse_item(&mut self) -> ParseResult {
-        let key = self.make_key("Item");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
+        use crate::lexer::musubu_keywords::MusubuKeyword;
+        match self.tokens.get_keyword() {
+            Some(MusubuKeyword::Fn) => self.parse_function(),
+            Some(MusubuKeyword::Struct) => self.parse_struct(),
+            Some(MusubuKeyword::Enum) => self.parse_enumeration(),
+            _ => Err(ParseError::NotMatch),
         }
-
-        let Ok(Some(node)) = self
-            .parse_visitem()
-            .map(|memo| memo.get_node().as_deref().cloned())
-        else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-        let ASTNode::Item { .. } = &node else {
-            unreachable!();
-        };
-
-        self.make_memo_from_node(key, Rc::new(node))
     }
-
-    // VisItem ::= Visibility? (
-    //           | Function
-    //           | Struct
-    //           | Enumeration
-    //
-    // )
-    fn parse_visitem(&mut self) -> ParseResult {
-        let key = self.make_key("VisItem");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-
-        let _vis = self.option(Self::parse_visibility);
-
-        let result = self.or([
-            Self::parse_function,
-            Self::parse_struct,
-            Self::parse_enumeration,
-        ]);
-        self.make_memo_from_result(key, result)
-    }
-
-    fn parse_visibility(&mut self) -> ParseResult {
-        let key = self.make_key("Visibility");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-        // TODO
-        self.make_memo_from_result(key, Err(ParseError::NotMatch))
-    }
-
-    // ConstantItem ::= `const` ( IDENTIFIER | `_` ) `:` Type ( `=` Expression )? `;`
 
     fn get_expr<F>(&mut self, function: F) -> Result<SpannedBox<Expression>, ParseError>
     where
@@ -211,7 +216,7 @@ impl PackratAndPrattParser {
             return Err(ParseError::NotMatch);
         };
         let ASTNode::Expression(expr) = node else {
-            unreachable!();
+            return Err(ParseError::UnexpectedAST);
         };
 
         Ok(expr)
@@ -256,6 +261,31 @@ impl PackratAndPrattParser {
             .ok()
     }
 
+    // A non-empty list accepts one trailing comma. The caller owns the closing delimiter.
+    fn comma_separated<T>(
+        &mut self,
+        parse: fn(&mut Self) -> ParseResult,
+        extract: impl Fn(&ASTNode) -> Option<T>,
+    ) -> Result<Vec<T>, ParseError> {
+        use crate::lexer::token::MusubuOperator;
+        let mut values = Vec::new();
+        loop {
+            let node = self.get_node(parse)?;
+            values.push(extract(&node).ok_or(ParseError::UnexpectedAST)?);
+            if self.tokens.get_operator() != Some(&MusubuOperator::Comma) {
+                break;
+            }
+            self.tokens.next();
+            if matches!(
+                self.tokens.get_operator(),
+                Some(MusubuOperator::RightParenthesis | MusubuOperator::RightBrace)
+            ) {
+                break;
+            }
+        }
+        Ok(values)
+    }
+
     // +
     fn one_or_more<F>(&mut self, function: F) -> Result<Vec<MemoResult>, ParseError>
     where
@@ -289,22 +319,12 @@ impl PackratAndPrattParser {
     }
 
     fn get_memo(&mut self, key: &MemoKey) -> Option<MemoResult> {
-        let memo = self.get_memo_uncheck(key)?;
-        if matches!(memo, MemoResult::Pending) {
-            return None; // 左再帰を起こしている
-        }
-
-        Some(memo)
-    }
-
-    fn get_memo_uncheck(&mut self, key: &MemoKey) -> Option<MemoResult> {
-        // メモが存在した場合はその内容を返す
         if let Some(memo) = self.memo.get(key) {
             match memo {
                 MemoResult::Match { next_position, .. } => {
                     self.tokens.set_position(*next_position);
                 }
-                MemoResult::Pending => (),
+                MemoResult::Pending => return None,
                 MemoResult::NotMatch => (),
             }
 

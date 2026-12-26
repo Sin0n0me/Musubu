@@ -28,6 +28,7 @@ pub enum ParseError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenStreamParseError {
+    Source(musubu_lexer::errors::TokenizeError),
     Located {
         start: usize,
         end: usize,
@@ -80,7 +81,7 @@ impl fmt::Display for ParseError {
             Self::UnexpectedEof => write!(f, "unexpected end of input"),
             Self::UnexpectedAST | Self::NotMatch => write!(f, "unexpected token in syntax"),
             Self::UnexpectedOperator => write!(f, "unexpected operator"),
-            Self::Recursed => write!(f, "invalid recursive syntax"),
+            Self::Recursed => write!(f, "syntax nesting limit exceeded"),
             Self::FloatErr(error) => write!(f, "invalid floating-point literal: {error}"),
             Self::IntErr(error) => write!(f, "invalid integer literal: {error}"),
         }
@@ -90,6 +91,7 @@ impl fmt::Display for ParseError {
 impl fmt::Display for TokenStreamParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
+            Self::Source(error) => return write!(f, "{error}"),
             Self::Located { error, .. } => return write!(f, "{error}"),
             Self::UnexpectedEof => "unexpected end of input",
             Self::NotKeyword => "expected a keyword",

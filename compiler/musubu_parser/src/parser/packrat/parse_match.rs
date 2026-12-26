@@ -11,10 +11,7 @@ use musubu_primitive::EnumVariantKind;
 
 impl PackratAndPrattParser {
     pub(super) fn parse_match_expression(&mut self) -> ParseResult {
-        let key = self.make_key("MatchExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "MatchExpression");
         if self.tokens.get_keyword() != Some(&MusubuKeyword::Match) {
             return Err(ParseError::NotMatch);
         }
@@ -56,6 +53,10 @@ impl PackratAndPrattParser {
     }
 
     pub(super) fn parse_match_pattern(&mut self) -> Result<Spanned<MatchPattern>, ParseError> {
+        self.nested(Self::parse_match_pattern_inner)
+    }
+
+    fn parse_match_pattern_inner(&mut self) -> Result<Spanned<MatchPattern>, ParseError> {
         if self.tokens.get_operator() == Some(&MusubuOperator::LeftParenthesis) {
             return self.parse_tuple_match_pattern();
         }

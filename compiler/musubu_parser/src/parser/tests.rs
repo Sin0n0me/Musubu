@@ -46,8 +46,7 @@ mod parser_cases {
     }
 
     fn parsed(source: &str) -> ASTNode {
-        let raw = musubu_lexer::tokenize(source).unwrap();
-        let mut items = crate::parse(&raw).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        let mut items = crate::parse(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
         assert_eq!(items.len(), 1, "{source}");
         alloc::rc::Rc::unwrap_or_clone(items.pop().unwrap())
     }
@@ -57,8 +56,7 @@ mod parser_cases {
     }
 
     fn parse_err(src: &str) {
-        let raw = musubu_lexer::tokenize(src).unwrap();
-        match crate::parse(&raw) {
+        match crate::parse(src) {
             Err(ParseError::TokenStreamError(error)) => panic!("lexer rejected {src}: {error:?}"),
             Err(_) => {}
             Ok(items) => panic!("expected a syntax error in {src}, got {items:#?}"),
@@ -627,6 +625,21 @@ mod parser_cases {
             parsed_fn(valid);
             parse_err(&wrap_fn(invalid));
         }
+    }
+
+    #[test]
+    fn comma_separated_lists_require_separators_and_allow_one_trailing_comma() {
+        for source in [
+            "fn f(x: i32, y: i32,) { g(x, y,); }",
+            "struct S { x: i32, y: i32, }",
+            "enum E { A, B { x: i32, y: i32, }, }",
+        ] {
+            parsed(source);
+            parse_err(&source.replacen(',', "", 1));
+            parse_err(&source.replacen(',', ",,", 1));
+        }
+        parse_err("enum E { A { x: i32 y: i32 } }");
+        parse_err("fn f() { g(x,,y); }");
     }
 
     #[test]
