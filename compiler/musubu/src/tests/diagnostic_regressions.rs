@@ -1,21 +1,6 @@
 use super::*;
 
-macro_rules! rejected_cases {
-    ($($name:ident: $source:literal => $message:literal;)*) => {
-        $(#[test]
-        fn $name() {
-            let mut engine = MusubuEngine::new();
-            assert!(!compile_with_filename(&mut engine, "tests/invalid.msb", $source));
-            let error = engine.compile_error();
-            assert!(error.starts_with("error: "), "{error}");
-            assert!(error.contains($message), "{error}");
-            assert!(error.contains("--> tests/invalid.msb:"), "{error}");
-            assert!(error.contains('^'), "{error}");
-        })*
-    };
-}
-
-rejected_cases! {
+diagnostic_tests! {
     tuple_in_struct_wrong_field_type: "fn main() { S { t: (true,) }; } struct S { t: (i32,) }" => "type mismatch";
     matrix_in_enum_wrong_payload_shape: "fn main() { E::M(mat1x2i32(vec2i32(1,2))); } enum E { M(mat2x1i32) }" => "type mismatch";
     vector_in_tuple_wrong_return: "fn main() -> (vec2i32,) { (vec3i32(1,2,3),) }" => "return type mismatch";

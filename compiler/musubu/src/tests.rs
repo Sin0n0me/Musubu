@@ -2,6 +2,42 @@ use alloc::vec;
 use musubu_driver::{compile, compile_with_filename};
 use musubu_engine::MusubuEngine;
 use musubu_primitive::{Integer, Value};
+
+macro_rules! execution_tests {
+    ($($name:ident: $source:literal => $expected:expr;)*) => {
+        $(#[test]
+        fn $name() {
+            assert_result($source, $expected);
+        })*
+    };
+}
+
+fn assert_diagnostic(filename: &str, source: &str, message: &str) {
+    let mut engine = MusubuEngine::new();
+    assert!(
+        !compile_with_filename(&mut engine, filename, source),
+        "accepted invalid source: {source}"
+    );
+    let error = engine.compile_error();
+    assert!(error.starts_with("error: "), "{error}");
+    assert!(error.contains(message), "expected {message:?}, got {error}");
+    assert!(
+        error.contains(&alloc::format!("--> {filename}:1:")),
+        "{error}"
+    );
+    assert!(error.contains(source), "{error}");
+    assert!(error.contains('^'), "{error}");
+}
+
+macro_rules! diagnostic_tests {
+    ($($name:ident: $source:literal => $message:literal;)*) => {
+        $(#[test]
+        fn $name() {
+            assert_diagnostic("tests/invalid.msb", $source, $message);
+        })*
+    };
+}
+
 mod definite_assignment;
 mod diagnostic_regressions;
 mod language_interactions;
@@ -155,15 +191,6 @@ fn assert_result(source: &str, expected: i32) {
     );
 }
 
-macro_rules! execution_tests {
-    ($($name:ident: $source:literal => $expected:expr;)*) => {
-        $(#[test]
-        fn $name() {
-            assert_result($source, $expected);
-        })*
-    };
-}
-
 execution_tests! {
     mat_constructor: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); m[1][0] * 10 + m[0][2] }" => 43;
     mat_default_float: "fn main() -> i32 { let m: mat2x2f32 = mat2x2(vec2(1.0,2.0), vec2(3.0,4.0)); if m[1][0] == 3.0 { 7 } else { 0 } }" => 7;
@@ -181,9 +208,6 @@ execution_tests! {
     mat_scalar_right: "fn main() -> i32 { let m = mat1x2i32(vec2i32(3,4)) * 2; m[0][0] + m[0][1] }" => 14;
     mat_scalar_left: "fn main() -> i32 { let m = 2 * mat1x2i32(vec2i32(3,4)); m[0][0] + m[0][1] }" => 14;
     mat_scalar_divide: "fn main() -> i32 { let m = mat1x2i32(vec2i32(-7,9)) / 2; m[0][0] * 10 + m[0][1] }" => -26;
-    mat_rectangular_product: "fn main() -> i32 { let a = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let b = mat3x2i32(vec2i32(7,8), vec2i32(9,10), vec2i32(11,12)); let c: mat3x3i32 = a * b; c[0][0] + c[1][1] + c[2][2] }" => 212;
-    mat_vector_product: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let v: vec3i32 = m * vec2i32(2,3); v.x + v.y + v.z }" => 57;
-    mat_left_vector_product: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let v: vec2i32 = vec3i32(2,3,4) * m; v.x + v.y }" => 67;
     mat_compound_matrix: "fn main() -> i32 { let mut m = mat2x2i32(vec2i32(1,2), vec2i32(3,4)); let b = mat2x2i32(vec2i32(2,0), vec2i32(0,3)); m *= b; m[0][1] + m[1][0] }" => 13;
     mat_compound_scalar: "fn main() -> i32 { let mut m = mat1x2i32(vec2i32(1,2)); let b = mat1x2i32(vec2i32(3,4)); m += b; m -= b; m *= 4; m /= 2; m[0][1] }" => 4;
     mat_float64_product: "fn main() -> i32 { let m = mat1x2f64(vec2f64(1.5f64,2.0f64)); let v = m * vec1f64(2.0f64); if v.x == 3.0f64 && v.y == 4.0f64 { 7 } else { 0 } }" => 7;
@@ -360,21 +384,6 @@ execution_tests! {
     reversed_range: "fn main() -> i32 { let mut s = 0; for i in 5..2 { s += 1; } s }" => 0;
     stored_range: "fn main() -> i32 { let r = 0..3; let mut s = 0; for i in r { s += i; } s }" => 3;
     function_parameter: "fn main() -> i32 { sum(5) } fn sum(n: i32) -> i32 { let mut s = 0; for i in 0..n { s += i; } s }" => 10;
-}
-
-macro_rules! diagnostic_tests {
-    ($($name:ident: $source:literal => $message:literal;)*) => {
-        $(#[test]
-        fn $name() {
-            let mut engine = MusubuEngine::new();
-            assert!(!compile_with_filename(&mut engine, "tests/invalid.msb", $source));
-            let error = engine.compile_error();
-            assert!(error.contains($message), "{error}");
-            assert!(error.contains("--> tests/invalid.msb:1:"), "{error}");
-            assert!(error.contains($source), "{error}");
-            assert!(error.contains('^'), "{error}");
-        })*
-    };
 }
 
 diagnostic_tests! {

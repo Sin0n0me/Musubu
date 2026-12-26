@@ -4,12 +4,7 @@ macro_rules! uninitialized_cases {
     ($($name:ident: $source:literal;)*) => { $(
         #[test]
         fn $name() {
-            let mut engine = MusubuEngine::new();
-            assert!(!compile_with_filename(&mut engine, "tests/initialization.musubu", $source));
-            let error = engine.compile_error();
-            assert!(error.contains("variable may be uninitialized"), "{error}");
-            assert!(error.contains("tests/initialization.musubu:"), "{error}");
-            assert!(error.contains('^'), "{error}");
+            assert_diagnostic("tests/initialization.musubu", $source, "variable may be uninitialized");
         }
     )* };
 }

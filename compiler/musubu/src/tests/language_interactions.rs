@@ -1,12 +1,6 @@
 use super::*;
 
-macro_rules! execution_cases {
-    ($($name:ident: $source:literal => $expected:expr;)*) => {
-        $(#[test] fn $name() { assert_result($source, $expected); })*
-    };
-}
-
-execution_cases! {
+execution_tests! {
     recursive_factorial: "fn main() -> i32 { factorial(6) } fn factorial(n: i32) -> i32 { if n == 0 { 1 } else { n * factorial(n - 1) } }" => 720;
     grouped_rhs_lower_precedence: "fn main() -> i32 { 2 * (3 + 4) }" => 14;
     grouped_rhs_same_precedence: "fn main() -> i32 { 24 / (2 * 3) }" => 4;
