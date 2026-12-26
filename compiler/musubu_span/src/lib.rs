@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 extern crate alloc;
 
+pub mod source;
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Span {
     pub file_id: u32,

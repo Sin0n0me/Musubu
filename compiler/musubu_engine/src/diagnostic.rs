@@ -1,6 +1,7 @@
 use alloc::{format, string::String};
 use core::fmt::Write;
 use musubu_cache::Cache;
+use musubu_span::source::{SourcePosition, boundary, display_width, expand_tabs};
 use musubu_vm::{TraceFrame, errors::VMError};
 
 pub(super) fn render(
@@ -31,32 +32,19 @@ pub(super) fn render(
 }
 
 fn append_location(message: &mut String, filename: &str, source: &str, start: usize, end: usize) {
-    let mut start = start.min(source.len());
-    while !source.is_char_boundary(start) {
-        start -= 1;
-    }
-    let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+    let SourcePosition {
+        offset: start,
+        line_start,
+        line,
+        column,
+    } = SourcePosition::at(source, start);
     let line_end = source[start..]
         .find('\n')
         .map_or(source.len(), |i| start + i);
-    let line = source[..start].bytes().filter(|b| *b == b'\n').count() + 1;
-    let column = source[line_start..start].chars().count() + 1;
-    let mut end = end.max(start).min(line_end);
-    while !source.is_char_boundary(end) {
-        end -= 1;
-    }
-    let padding = source[line_start..start]
-        .replace('\t', "    ")
-        .chars()
-        .count();
-    let width = source[start..end]
-        .replace('\t', "    ")
-        .chars()
-        .count()
-        .max(1);
-    let code = source[line_start..line_end]
-        .trim_end_matches('\r')
-        .replace('\t', "    ");
+    let end = boundary(source, end.max(start).min(line_end));
+    let padding = display_width(&source[line_start..start]);
+    let width = display_width(&source[start..end]).max(1);
+    let code = expand_tabs(source[line_start..line_end].trim_end_matches('\r'));
     let gutter = line.to_string().len();
     let _ = writeln!(
         message,
