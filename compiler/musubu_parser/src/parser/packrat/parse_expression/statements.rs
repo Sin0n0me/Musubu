@@ -5,6 +5,10 @@ use musubu_ast::{AssignOperator, Statement};
 impl PackratAndPrattParser {
     // BlockExpression ::= `{` Statements? `}`
     pub(in crate::parser::packrat) fn parse_block_expression(&mut self) -> ParseResult {
+        self.nested(Self::parse_block_inner)
+    }
+
+    fn parse_block_inner(&mut self) -> ParseResult {
         let key = rule_key!(self, "BlockExpression");
 
         // `{`

@@ -12,7 +12,7 @@ impl PackratAndPrattParser {
     pub(in crate::parser) fn parse_type(&mut self) -> ParseResult {
         let key = rule_key!(self, "Type");
 
-        let Ok(kind) = self.get_node(Self::parse_type_no_bounds) else {
+        let Ok(kind) = self.get_node(|parser| parser.nested(Self::parse_type_no_bounds)) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Type(_) = kind.as_ref() else {

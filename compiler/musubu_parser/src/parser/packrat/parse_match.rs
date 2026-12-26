@@ -53,6 +53,10 @@ impl PackratAndPrattParser {
     }
 
     pub(super) fn parse_match_pattern(&mut self) -> Result<Spanned<MatchPattern>, ParseError> {
+        self.nested(Self::parse_match_pattern_inner)
+    }
+
+    fn parse_match_pattern_inner(&mut self) -> Result<Spanned<MatchPattern>, ParseError> {
         if self.tokens.get_operator() == Some(&MusubuOperator::LeftParenthesis) {
             return self.parse_tuple_match_pattern();
         }

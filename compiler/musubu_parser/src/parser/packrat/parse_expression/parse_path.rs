@@ -113,6 +113,10 @@ impl PackratAndPrattParser {
 
     // GenericArgs ::= `<` `>` | `<` ( GenericArg `,` )* GenericArg `,`? `>`
     pub(in crate::parser) fn parse_generic_args(&mut self) -> ParseResult {
+        self.nested(Self::parse_generic_args_inner)
+    }
+
+    fn parse_generic_args_inner(&mut self) -> ParseResult {
         let key = rule_key!(self, "GenericArgs");
 
         let result = self.or([

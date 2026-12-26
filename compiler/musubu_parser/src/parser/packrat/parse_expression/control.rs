@@ -88,7 +88,7 @@ impl PackratAndPrattParser {
             } else {
                 Self::parse_block_expression
             };
-            let Ok(expr) = self.get_expr(branch) else {
+            let Ok(expr) = self.get_expr(|parser| parser.nested(branch)) else {
                 return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
             };
             Some(expr)

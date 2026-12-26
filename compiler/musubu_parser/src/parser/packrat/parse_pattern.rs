@@ -68,7 +68,7 @@ impl PackratAndPrattParser {
     pub(in crate::parser) fn parse_pattern_no_top_alt(&mut self) -> ParseResult {
         let key = rule_key!(self, "PatternNoTopAlt");
 
-        let result = self.parse_pattern_without_range();
+        let result = self.nested(Self::parse_pattern_without_range);
         self.make_memo_from_result(key, result)
     }
 

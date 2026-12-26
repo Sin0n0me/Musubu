@@ -13,13 +13,22 @@ impl PackratAndPrattParser {
     // Pratt Parsing
     // メモ化はしない
     pub(in crate::parser) fn pratt_parse(&mut self, min_bp: u16) -> ParseResult {
+        self.nested(|parser| parser.pratt_inner(min_bp))
+    }
+
+    fn pratt_inner(&mut self, min_bp: u16) -> ParseResult {
         let key = self.make_key("<Pratt>");
 
         // 前置演算子or式
         let mut lhs = self.expr_or_prefix_op()?;
 
-        // 演算子に応じた判定
+        // Parentheses can join multiple iterative chains into one recursive AST.
+        let mut depth = left_depth(&lhs);
         loop {
+            if depth > MAX_CHAIN {
+                return Err(self.nesting_error());
+            }
+            depth += 1;
             if let Some(member) = self.parse_struct_member(&lhs, min_bp, &key)? {
                 lhs = member;
                 continue;
@@ -188,6 +197,31 @@ impl PackratAndPrattParser {
             _ => self.pratt_parse(0)?.get_node().ok_or(ParseError::NotMatch),
         }
     }
+}
+
+const MAX_CHAIN: usize = 64;
+
+fn left_depth(node: &ASTNode) -> usize {
+    let ASTNode::Expression(expr) = node else {
+        return 0;
+    };
+    let mut expr = expr.node.as_ref();
+    for depth in 0..=MAX_CHAIN {
+        expr = match expr {
+            Expression::FieldAccess { parent, .. } | Expression::Index { parent, .. } => {
+                &parent.node
+            }
+            Expression::Call { function, .. } => &function.node,
+            Expression::Binary { left, .. }
+            | Expression::Comparison { left, .. }
+            | Expression::Logical { left, .. }
+            | Expression::Assign { left, .. } => &left.node,
+            Expression::Range { start, .. } => &start.node,
+            Expression::Unary { operand, .. } => &operand.node,
+            _ => return depth,
+        };
+    }
+    MAX_CHAIN + 1
 }
 
 fn make_ast_from_operator(

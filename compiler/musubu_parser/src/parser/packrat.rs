@@ -1,6 +1,9 @@
 // A failed alternative must remain a failure when revisited during backtracking.
 macro_rules! rule_key {
     ($parser:expr, $rule:literal) => {{
+        if $parser.limit_position.is_some() {
+            return Err(ParseError::Recursed);
+        }
         let key = $parser.make_key($rule);
         if let Some(cached) = $parser.get_memo(&key) {
             return match cached {
@@ -79,6 +82,8 @@ impl MemoResult {
 #[derive(Debug)]
 pub(crate) struct PackratAndPrattParser {
     allow_struct_literal: bool,
+    nesting: usize,
+    limit_position: Option<usize>,
     memo: IndexMap<MemoKey, MemoResult>,
     tokens: TokenStream,
     max_read_position: usize,
@@ -92,6 +97,8 @@ impl PackratAndPrattParser {
     pub fn new(tokens: TokenStream) -> Self {
         Self {
             allow_struct_literal: true,
+            nesting: 0,
+            limit_position: None,
             memo: make_index_map(),
             tokens,
             max_read_position: 0,
@@ -112,12 +119,44 @@ impl PackratAndPrattParser {
             let result = self
                 .parse_item()
                 .and_then(|memo| memo.get_node().ok_or(ParseError::UnexpectedAST));
+            // Backtracking must never turn a resource limit into a successful alternative.
+            if let Some(index) = self.limit_position {
+                return Err(ParseError::Located {
+                    start: self
+                        .tokens
+                        .get_from_index(index)
+                        .map_or(self.tokens.source_end(), |t| t.position),
+                    end: self.tokens.token_end(index),
+                    error: alloc::boxed::Box::new(ParseError::Recursed),
+                });
+            }
             let item = result.map_err(|error| self.diagnostic(error))?;
 
             ast_items.push(item);
         }
 
         Ok(ast_items)
+    }
+
+    fn nesting_error(&mut self) -> ParseError {
+        self.limit_position
+            .get_or_insert(self.tokens.get_position());
+        ParseError::Recursed
+    }
+
+    // Bound recursive grammar edges, including those outside Pratt parsing (e.g. else if).
+    fn nested<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        const MAX_NESTING: usize = 36;
+        if self.nesting >= MAX_NESTING || self.limit_position.is_some() {
+            return Err(self.nesting_error());
+        }
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
     }
 
     fn diagnostic(&mut self, error: ParseError) -> ParseError {

@@ -151,6 +151,69 @@ fn rejected_source_keeps_previous_program_and_token() {
 }
 
 #[test]
+fn excessive_nesting_is_a_located_error_and_does_not_invalidate_tokens() {
+    let mut engine = engine("fn f() -> i32 { 41 }");
+    let mut token = MusubuFunctionToken::default();
+    assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
+    for (prefix, repeated, suffix) in [
+        ("fn f() { ", "!", "true }"),
+        ("fn f() { ", "(", "1 }"),
+        ("fn f() { ", "{", " }"),
+        ("fn f() { ", "if true {} else ", "{} }"),
+        ("fn f() { 1", "+1", " }"),
+        ("fn f() { a", ".x", " }"),
+        ("fn f(x: ", "(", "i32) {}"),
+        ("fn f(x: ", "T<", "i32) {}"),
+        ("fn f() { let ", "a @ ", "x = 1; }"),
+        ("fn f() { match x { ", "E::V(", "y => 0 } }"),
+    ] {
+        let source = format!("{prefix}{}{suffix}", repeated.repeat(2048));
+        assert!(!unsafe { crate::compile(&mut engine, source.as_ptr().cast(), source.len()) });
+        let message = engine.compile_error();
+        assert!(
+            message.contains("syntax nesting limit exceeded"),
+            "{prefix}{repeated}"
+        );
+        assert!(message.contains("<input>:1:") && message.contains('^'));
+        let result = call_token(&mut engine, &token).unwrap();
+        assert_eq!(read_scalar(&mut engine, &result).signed_value, 41);
+    }
+    let mut types = (0..128)
+        .map(|i| format!("struct T{i} {{ next: T{} }} ", i + 1))
+        .collect::<Vec<_>>();
+    types.push(String::from("struct T128 { value: i32 }"));
+    for _ in 0..2 {
+        let source = types.concat();
+        assert!(!unsafe { crate::compile(&mut engine, source.as_ptr().cast(), source.len()) });
+        assert!(
+            engine
+                .compile_error()
+                .contains("type expansion limit exceeded")
+        );
+        assert!(unsafe { is_function_token_valid(&engine, &token) });
+        types.reverse();
+    }
+    let wide = format!(
+        "enum E {{ A }} fn f(x: ({})) {{ match x {{ _ => {{}} }} }}",
+        "E,".repeat(256)
+    );
+    assert!(!compile(&mut engine, &wide));
+    assert!(
+        engine
+            .compile_error()
+            .contains("match coverage nesting limit exceeded")
+    );
+    let boundary = format!("fn f() -> i32 {{ 1{} }}", "+1".repeat(64));
+    assert!(
+        compile(&mut engine, &boundary),
+        "{}",
+        engine.compile_error()
+    );
+    let flat = format!("fn f() {{ {} }}", "1;".repeat(256));
+    assert!(compile(&mut engine, &flat), "{}", engine.compile_error());
+}
+
+#[test]
 fn failed_calls_preserve_existing_output_and_arguments_for_all_dispatch_modes() {
     let mut engine = engine("fn f(x: i32) -> i32 { 12 / x }");
     let sentinel = scalar(&mut engine, integer(123));
