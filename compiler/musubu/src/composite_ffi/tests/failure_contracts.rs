@@ -1,5 +1,11 @@
 use super::*;
 
+fn call_token(engine: &mut MusubuEngine, token: &MusubuFunctionToken) -> Result<Owned, String> {
+    receive(engine, |e, out| unsafe {
+        call_function_value_by_token(e, token, ptr::null(), 0, out)
+    })
+}
+
 #[test]
 fn token_validation_preserves_borrowed_diagnostic_buffers() {
     let mut engine = engine("fn f() {}");
@@ -11,6 +17,8 @@ fn token_validation_preserves_borrowed_diagnostic_buffers() {
     let mut runtime_length = 0;
     let compile_pointer = unsafe { crate::get_compile_error(&engine, &mut compile_length) };
     let runtime_pointer = unsafe { crate::get_runtime_error(&engine, &mut runtime_length) };
+    assert!(!compile_pointer.is_null());
+    assert!(!runtime_pointer.is_null());
     for _ in 0..3 {
         assert!(unsafe { is_function_token_valid(&engine, &token) });
         assert!(!unsafe { is_function_token_valid(&engine, &MusubuFunctionToken::default()) });
@@ -44,12 +52,7 @@ fn tokens_cannot_rebind_to_reordered_or_reintroduced_functions() {
         assert!(compile(&mut engine, source));
         for token in [&a, &b] {
             assert!(!unsafe { is_function_token_valid(&engine, token) });
-            assert!(
-                receive(&mut engine, |e, out| unsafe {
-                    call_function_value_by_token(e, token, ptr::null(), 0, out)
-                })
-                .is_err()
-            );
+            assert!(call_token(&mut engine, token).is_err());
         }
     }
     let result = call(&mut engine, "a", &[]).unwrap();
@@ -57,47 +60,6 @@ fn tokens_cannot_rebind_to_reordered_or_reintroduced_functions() {
     let result = call(&mut engine, "b", &[]).unwrap();
     assert_eq!(read_scalar(&mut engine, &result).signed_value, 20);
 }
-
-macro_rules! matrix_copy_recovery {
-    ($name:ident, $ty:ty, $create:ident, $copy:ident) => {
-        #[test]
-        fn $name() {
-            let mut engine = MusubuEngine::new();
-            let input: [$ty; 6] = [1.0, -2.0, 3.0, 4.0, -5.0, 6.0];
-            let matrix = receive(&mut engine, |e, out| unsafe {
-                $create(e, input.as_ptr(), 2, 3, out)
-            })
-            .unwrap();
-            // The writable interior covers even the incorrect requested shape.
-            let mut output: [$ty; 10] = [123.0; 10];
-            for rows in [1, 2, 4] {
-                assert!(!unsafe {
-                    $copy(&mut engine, matrix.0, output.as_mut_ptr().add(1), 2, rows)
-                });
-                assert_eq!(engine.runtime_error(), "matrix row count mismatch");
-                assert_eq!(output, [123.0; 10]);
-            }
-            assert!(unsafe { $copy(&mut engine, matrix.0, output.as_mut_ptr().add(1), 2, 3) });
-            assert!(engine.runtime_error().is_empty());
-            assert_eq!(&output[1..7], &input);
-            assert_eq!(output[0], 123.0);
-            assert_eq!(&output[7..], &[123.0; 3]);
-        }
-    };
-}
-
-matrix_copy_recovery!(
-    f32_row_mismatch_then_valid_copy,
-    f32,
-    value_create_matrix_f32,
-    value_copy_matrix_f32
-);
-matrix_copy_recovery!(
-    f64_row_mismatch_then_valid_copy,
-    f64,
-    value_create_matrix_f64,
-    value_copy_matrix_f64
-);
 
 #[test]
 fn scalar_getter_rejects_aggregates_without_changing_output() {
@@ -117,9 +79,10 @@ fn scalar_getter_rejects_aggregates_without_changing_output() {
 }
 
 #[test]
-fn token_validation_is_read_only_and_tracks_program_lifetime() {
+fn token_validation_is_read_only_and_rejects_invalid_inputs() {
     let mut engine = engine("fn f() { loop {} }");
-    let other = MusubuEngine::new();
+    let mut other = MusubuEngine::new();
+    assert!(compile(&mut other, "fn f() -> i32 { 9 }"));
     let mut token = MusubuFunctionToken::default();
     assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
     engine.set_runtime_error(String::from("preserved runtime diagnostic"));
@@ -142,14 +105,14 @@ fn token_validation_is_read_only_and_tracks_program_lifetime() {
     }
     assert_eq!(engine.runtime_error(), "preserved runtime diagnostic");
     assert_eq!(engine.compile_error(), "preserved compile diagnostic");
-    assert!(!compile(&mut engine, "fn f("));
-    let diagnostic = String::from(engine.compile_error());
-    assert!(unsafe { is_function_token_valid(&engine, &token) });
-    assert_eq!(engine.compile_error(), diagnostic);
-    assert!(compile(&mut engine, "fn f() {}"));
-    assert!(!unsafe { is_function_token_valid(&engine, &token) });
-    assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
-    assert!(unsafe { is_function_token_valid(&engine, &token) });
+    assert_eq!(
+        call_token(&mut other, &token).unwrap_err(),
+        "stale or foreign function token"
+    );
+    let null_token = receive(&mut engine, |e, out| unsafe {
+        call_function_value_by_token(e, ptr::null(), ptr::null(), 0, out)
+    });
+    assert_eq!(null_token.unwrap_err(), "token must not be null");
 }
 
 #[test]
@@ -171,10 +134,7 @@ fn rejected_data_flow_keeps_previous_program_and_token() {
         assert!(diagnostic.contains("error:"));
         assert!(diagnostic.contains("<input>:1:"));
         assert!(diagnostic.contains('^'));
-        let result = receive(&mut engine, |e, out| unsafe {
-            call_function_value_by_token(e, &token, ptr::null(), 0, out)
-        })
-        .unwrap();
+        let result = call_token(&mut engine, &token).unwrap();
         assert_eq!(read_scalar(&mut engine, &result).signed_value, 41);
     }
 }
@@ -267,10 +227,7 @@ fn failed_token_lookups_preserve_both_output_fields() {
     }
     assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
     assert!(engine.runtime_error().is_empty());
-    receive(&mut engine, |e, out| unsafe {
-        call_function_value_by_token(e, &token, ptr::null(), 0, out)
-    })
-    .unwrap();
+    call_token(&mut engine, &token).unwrap();
 }
 
 #[test]
@@ -282,10 +239,8 @@ fn tokens_survive_each_failed_compile_stage_but_never_successful_replacement() {
         assert!(!compile(&mut engine, source));
         let diagnostic = String::from(engine.compile_error());
         assert!(!diagnostic.is_empty());
-        let value = receive(&mut engine, |e, out| unsafe {
-            call_function_value_by_token(e, &token, ptr::null(), 0, out)
-        })
-        .unwrap();
+        assert!(unsafe { is_function_token_valid(&engine, &token) });
+        let value = call_token(&mut engine, &token).unwrap();
         assert_eq!(read_scalar(&mut engine, &value).signed_value, 41);
         assert_eq!(engine.compile_error(), diagnostic);
     }
@@ -295,52 +250,12 @@ fn tokens_survive_each_failed_compile_stage_but_never_successful_replacement() {
             &format!("fn f() -> i32 {{ {expected} }}")
         ));
         assert!(engine.compile_error().is_empty());
-        assert!(
-            receive(&mut engine, |e, out| unsafe {
-                call_function_value_by_token(e, &token, ptr::null(), 0, out)
-            })
-            .is_err()
-        );
+        assert!(!unsafe { is_function_token_valid(&engine, &token) });
+        assert!(call_token(&mut engine, &token).is_err());
         assert!(call(&mut engine, "removed", &[]).is_err());
         assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
-        let value = receive(&mut engine, |e, out| unsafe {
-            call_function_value_by_token(e, &token, ptr::null(), 0, out)
-        })
-        .unwrap();
+        assert!(unsafe { is_function_token_valid(&engine, &token) });
+        let value = call_token(&mut engine, &token).unwrap();
         assert_eq!(read_scalar(&mut engine, &value).signed_value, expected);
-    }
-}
-
-#[test]
-fn failed_matrix_copies_do_not_partially_write_destination() {
-    let mut engine = MusubuEngine::new();
-    let a = receive(&mut engine, |e, out| unsafe {
-        value_create_matrix_f32(e, [1.0_f32; 6].as_ptr(), 2, 3, out)
-    })
-    .unwrap();
-    let b = receive(&mut engine, |e, out| unsafe {
-        value_create_matrix_f64(e, [2.0_f64; 6].as_ptr(), 2, 3, out)
-    })
-    .unwrap();
-    for (columns, rows) in [(2, 3), (3, 2), (0, 3), (5, 3)] {
-        // Buffers cover even rejected dimensions; failure must preserve every element.
-        let mut out32 = [123.0_f32; 17];
-        let mut out64 = [456.0_f64; 17];
-        assert!(!unsafe {
-            value_copy_matrix_f32(&mut engine, b.0, out32.as_mut_ptr().add(1), columns, rows)
-        });
-        assert!(!unsafe {
-            value_copy_matrix_f64(&mut engine, a.0, out64.as_mut_ptr().add(1), columns, rows)
-        });
-        if (columns, rows) != (2, 3) {
-            assert!(!unsafe {
-                value_copy_matrix_f32(&mut engine, a.0, out32.as_mut_ptr().add(1), columns, rows)
-            });
-            assert!(!unsafe {
-                value_copy_matrix_f64(&mut engine, b.0, out64.as_mut_ptr().add(1), columns, rows)
-            });
-        }
-        assert_eq!(out32, [123.0; 17]);
-        assert_eq!(out64, [456.0; 17]);
     }
 }

@@ -64,7 +64,7 @@ fn resolved_id_repeated_calls_and_errors() {
 }
 
 macro_rules! buffer_tests {
-    ($roundtrip:ident, $invalid:ident, $scalar:ty, $create:ident, $copy:ident, $source:literal) => {
+    ($roundtrip:ident, $invalid:ident, $scalar:ty, $create:ident, $copy:ident, $other_create:ident, $source:literal) => {
         #[test]
         fn $roundtrip() {
             let mut engine = engine($source);
@@ -89,7 +89,7 @@ macro_rules! buffer_tests {
         #[test]
         fn $invalid() {
             let mut engine = engine($source);
-            let data: [$scalar; 6] = [1.0; 6];
+            let data: [$scalar; 6] = [1.0, -2.0, 3.0, 4.0, -5.0, 6.0];
             let value = receive(&mut engine, |e, out| unsafe {
                 $create(e, data.as_ptr(), 2, 3, out)
             })
@@ -111,24 +111,36 @@ macro_rules! buffer_tests {
                 assert!(!$create(&mut engine, ptr::null(), 2, 3, &mut out));
                 assert_eq!(out, sentinel);
                 assert!(!$create(&mut engine, data.as_ptr(), 2, 3, ptr::null_mut()));
-                let mut output = [99.0; 6];
-                for (columns, rows) in [(3, 2), (1, 3), (2, 2)] {
-                    assert!(!$copy(
-                        &mut engine,
-                        value.0,
-                        output.as_mut_ptr(),
-                        columns,
-                        rows
-                    ));
-                    assert_eq!(output, [99.0; 6]);
+                let other_precision = receive(&mut engine, |e, out| {
+                    $other_create(e, [2.0; 6].as_ptr(), 2, 3, out)
+                })
+                .unwrap();
+                let column = vector(&mut engine, &[integer(1), integer(2), integer(3)]);
+                let integers = matrix(&mut engine, &[&column, &column]);
+
+                // Leave guards on both sides of the largest requested shape (5 x 3).
+                let mut output: [$scalar; 17] = [99.0; 17];
+                let dest = output.as_mut_ptr().add(1);
+                for (columns, rows) in [(3, 2), (1, 3), (0, 3), (5, 3), (2, 1), (2, 2), (2, 4)] {
+                    assert!(!$copy(&mut engine, value.0, dest, columns, rows));
+                    if columns == 2 {
+                        assert_eq!(engine.runtime_error(), "matrix row count mismatch");
+                    }
+                    assert_eq!(output, [99.0; 17]);
+                }
+                for (columns, rows) in [(2, 3), (3, 2), (0, 3), (5, 3)] {
+                    assert!(!$copy(&mut engine, other_precision.0, dest, columns, rows));
+                    assert_eq!(output, [99.0; 17]);
                 }
                 assert!(!$copy(&mut engine, value.0, ptr::null_mut(), 2, 3));
-                assert!(!$copy(&mut engine, ptr::null(), output.as_mut_ptr(), 2, 3));
-                let column = vector(&mut engine, &[integer(1), integer(2), integer(3)]);
-                let wrong_type = matrix(&mut engine, &[&column, &column]);
-                assert!(!$copy(&mut engine, wrong_type.0, output.as_mut_ptr(), 2, 3));
-                assert_eq!(output, [99.0; 6]);
-                assert!($copy(&mut engine, value.0, output.as_mut_ptr(), 2, 3));
+                assert!(!$copy(&mut engine, ptr::null(), dest, 2, 3));
+                assert_eq!(output, [99.0; 17]);
+                assert!(!$copy(&mut engine, integers.0, dest, 2, 3));
+                assert_eq!(output, [99.0; 17]);
+                assert!($copy(&mut engine, value.0, dest, 2, 3));
+                assert_eq!(&output[1..7], &data);
+                assert_eq!(output[0], 99.0);
+                assert_eq!(&output[7..], &[99.0; 10]);
                 assert!(engine.runtime_error().is_empty());
             }
         }
@@ -141,6 +153,7 @@ buffer_tests!(
     f32,
     value_create_matrix_f32,
     value_copy_matrix_f32,
+    value_create_matrix_f64,
     "fn f(m: mat2x3) -> mat2x3 { m * 2.0 }"
 );
 buffer_tests!(
@@ -149,79 +162,6 @@ buffer_tests!(
     f64,
     value_create_matrix_f64,
     value_copy_matrix_f64,
+    value_create_matrix_f32,
     "fn f(m: mat2x3f64) -> mat2x3f64 { m * 2.0f64 }"
 );
-
-#[test]
-fn tokens_reject_other_engines_and_replaced_programs() {
-    let mut engine = engine("fn f() -> i32 { 1 }");
-    let mut token = MusubuFunctionToken::default();
-    unsafe {
-        assert!(get_function_token(
-            &mut engine,
-            b"f".as_ptr().cast(),
-            1,
-            &mut token
-        ));
-        let result = receive(&mut engine, |e, out| {
-            call_function_value_by_token(e, &token, ptr::null(), 0, out)
-        })
-        .unwrap();
-        assert_eq!(read_scalar(&mut engine, &result).signed_value, 1);
-        let mut other = MusubuEngine::new();
-        assert!(compile(&mut other, "fn f() -> i32 { 9 }"));
-        assert!(
-            receive(&mut other, |e, out| call_function_value_by_token(
-                e,
-                &token,
-                ptr::null(),
-                0,
-                out
-            ))
-            .is_err()
-        );
-        assert!(!compile(&mut engine, "fn f() -> i32 { missing }"));
-        assert!(
-            receive(&mut engine, |e, out| call_function_value_by_token(
-                e,
-                &token,
-                ptr::null(),
-                0,
-                out
-            ))
-            .is_ok()
-        );
-        assert!(compile(&mut engine, "fn f() -> i32 { 2 }"));
-        assert!(
-            receive(&mut engine, |e, out| call_function_value_by_token(
-                e,
-                &token,
-                ptr::null(),
-                0,
-                out
-            ))
-            .is_err()
-        );
-        assert!(get_function_token(
-            &mut engine,
-            b"f".as_ptr().cast(),
-            1,
-            &mut token
-        ));
-        let result = receive(&mut engine, |e, out| {
-            call_function_value_by_token(e, &token, ptr::null(), 0, out)
-        })
-        .unwrap();
-        assert_eq!(read_scalar(&mut engine, &result).signed_value, 2);
-        assert!(
-            receive(&mut engine, |e, out| call_function_value_by_token(
-                e,
-                ptr::null(),
-                ptr::null(),
-                0,
-                out
-            ))
-            .is_err()
-        );
-    }
-}
