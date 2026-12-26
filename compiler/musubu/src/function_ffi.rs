@@ -214,7 +214,7 @@ pub unsafe extern "C" fn call_function(
         return false;
     };
     engine.clear_runtime_error();
-    let result = (|| {
+    let result = crate::runtime_result(|| {
         if name.is_null() || output.is_null() || (arguments.is_null() && argument_count != 0) {
             return Err(String::from("invalid null pointer in function call"));
         }
@@ -232,7 +232,7 @@ pub unsafe extern "C" fn call_function(
             unsafe { slice::from_raw_parts(arguments, argument_count) }
         };
         execute(engine, name, arguments)
-    })();
+    });
     match result {
         Ok(value) => {
             unsafe {

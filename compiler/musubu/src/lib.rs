@@ -1,6 +1,18 @@
 #![no_std]
 
 extern crate alloc;
+extern crate std;
+
+use alloc::string::String;
+
+// Only guard operations that borrow the active engine immutably. Outputs and
+// diagnostics are committed by the caller after the operation finishes.
+fn runtime_result<T>(
+    operation: impl FnOnce() -> Result<T, String> + std::panic::UnwindSafe,
+) -> Result<T, String> {
+    std::panic::catch_unwind(operation)
+        .unwrap_or_else(|_| Err(String::from("error: internal runtime failure")))
+}
 
 mod function_ffi;
 pub use function_ffi::{MusubuValue, call_function};

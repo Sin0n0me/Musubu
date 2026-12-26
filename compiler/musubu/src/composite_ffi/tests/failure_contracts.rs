@@ -333,3 +333,40 @@ fn tokens_survive_each_failed_compile_stage_but_never_successful_replacement() {
         assert_eq!(read_scalar(&mut engine, &value).signed_value, expected);
     }
 }
+
+#[test]
+fn deeply_nested_enum_handles_leave_the_last_valid_input_usable() {
+    let mut engine = engine("fn f() {}");
+    let mut value = scalar(&mut engine, integer(1));
+    for _ in 0..64 {
+        value = enumeration(&mut engine, "E", "V", &[&value]);
+    }
+    let fields = pointers(&[&value]);
+    let error = receive(&mut engine, |e, out| unsafe {
+        value_create_enum(
+            e,
+            b"E".as_ptr().cast(),
+            1,
+            b"V".as_ptr().cast(),
+            1,
+            fields.as_ptr(),
+            1,
+            out,
+        )
+    })
+    .unwrap_err();
+    assert_eq!(error, "enum nesting limit exceeded");
+    assert_eq!(enum_names(&value), (String::from("E"), String::from("V")));
+}
+
+#[cfg(panic = "unwind")]
+#[test]
+fn runtime_unwind_leaves_output_unchanged_and_engine_reusable() {
+    let mut engine = engine("fn f() {}");
+    let mut output = 7;
+    assert!(!unsafe { write_result(&mut engine, &mut output, |_| panic!("simulated failure")) });
+    assert_eq!(output, 7);
+    assert_eq!(engine.runtime_error(), "error: internal runtime failure");
+    call(&mut engine, "f", &[]).unwrap();
+    assert!(engine.runtime_error().is_empty());
+}
