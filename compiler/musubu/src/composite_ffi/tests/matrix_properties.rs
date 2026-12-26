@@ -71,6 +71,17 @@ macro_rules! matrix_properties {
 
         #[test]
         fn $special() {
+            // Exercise packed copies beyond the inline 4x4 buffer, including both guards.
+            let mut host = MusubuEngine::new();
+            let large: [$ty; 20] = core::array::from_fn(|i| i as $ty);
+            let handle = receive(&mut host, |e, out| unsafe {
+                $create(e, large.as_ptr(), 5, 4, out)
+            }).unwrap();
+            let mut guarded = [-1.0; 22];
+            assert!(unsafe { $copy(&mut host, handle.0, guarded[1..].as_mut_ptr(), 5, 4) });
+            assert_eq!(&guarded[1..21], &large);
+            assert_eq!((guarded[0], guarded[21]), (-1.0, -1.0));
+
             let mut engine = engine(&format!("fn f(m: mat3x3{suffix}) -> mat3x3{suffix} {{ m }}", suffix = $suffix));
             let input: [$ty; 9] = [0.0, -0.0, <$ty>::from_bits(1), <$ty>::MIN_POSITIVE, <$ty>::MAX, -<$ty>::MAX, <$ty>::INFINITY, <$ty>::NEG_INFINITY, <$ty>::NAN];
             let matrix = receive(&mut engine, |e, out| unsafe { $create(e, input.as_ptr(), 3, 3, out) }).unwrap();
