@@ -3,7 +3,7 @@
 extern crate alloc;
 
 mod function_ffi;
-pub use function_ffi::{MusubuValue, call_function, get_runtime_error};
+pub use function_ffi::{MusubuValue, call_function};
 mod composite_ffi;
 pub use composite_ffi::*;
 
@@ -12,7 +12,8 @@ mod tests;
 
 mod engine_ffi;
 pub use engine_ffi::{
-    compile, compile_with_filename, get_compile_error, init, set_execution_limits, uninit,
+    compile, compile_with_filename, get_compile_error, get_runtime_error, init,
+    set_execution_limits, uninit,
 };
 
 // 初期化せずに使用する場合

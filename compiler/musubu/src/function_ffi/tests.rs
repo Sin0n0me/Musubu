@@ -1,4 +1,5 @@
 use super::*;
+use crate::get_runtime_error;
 use musubu_driver::compile;
 
 fn engine(source: &str) -> MusubuEngine {

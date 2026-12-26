@@ -1,5 +1,5 @@
 use alloc::string::ToString;
-use core::{ffi::c_char, ptr, slice::from_raw_parts, str::from_utf8};
+use core::{ffi::c_char, slice::from_raw_parts, str::from_utf8};
 use musubu_engine::MusubuEngine;
 
 /// Compiles a UTF-8 byte range. Null engine or source returns false.
@@ -92,37 +92,4 @@ pub unsafe extern "C" fn compile_with_filename(
         }
     };
     musubu_driver::compile_with_filename(engine, filename, code)
-}
-
-/// Returns UTF-8 diagnostic bytes, excluding any terminator (the buffer is NOT NUL-terminated).
-/// The borrowed pointer remains valid until the engine is mutated or destroyed.
-/// Returns null and writes zero length when no diagnostic exists or the engine is null.
-/// `len` must be a writable pointer; a null `len` returns null.
-///
-/// # Safety
-/// Non-null pointers must be aligned and valid for their types. `len` must not
-/// alias the engine. The engine must remain live and unmodified while the
-/// returned byte range is read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn get_compile_error(
-    engine: *const MusubuEngine,
-    len: *mut usize,
-) -> *const c_char {
-    if len.is_null() {
-        return ptr::null();
-    }
-    unsafe {
-        *len = 0;
-    }
-    if engine.is_null() {
-        return ptr::null();
-    }
-    let error = unsafe { &*engine }.compile_error();
-    if error.is_empty() {
-        return ptr::null();
-    }
-    unsafe {
-        *len = error.len();
-    }
-    error.as_ptr().cast::<c_char>()
 }

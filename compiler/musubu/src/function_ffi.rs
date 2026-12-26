@@ -246,33 +246,3 @@ pub unsafe extern "C" fn call_function(
         }
     }
 }
-
-/// Returns borrowed UTF-8 bytes without a NUL terminator. Null means no error.
-/// The bytes remain valid until the next FFI operation taking a mutable engine or destruction.
-///
-/// # Safety
-/// Non-null engine must be live. Non-null length must be writable, aligned, and
-/// must not alias the engine. Do not mutate the engine while reading the bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn get_runtime_error(
-    engine: *const MusubuEngine,
-    length: *mut usize,
-) -> *const c_char {
-    if length.is_null() {
-        return ptr::null();
-    }
-    unsafe {
-        *length = 0;
-    }
-    let Some(engine) = (unsafe { engine.as_ref() }) else {
-        return ptr::null();
-    };
-    let error = engine.runtime_error();
-    if error.is_empty() {
-        return ptr::null();
-    }
-    unsafe {
-        *length = error.len();
-    }
-    error.as_ptr().cast()
-}
