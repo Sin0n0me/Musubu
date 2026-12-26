@@ -132,14 +132,6 @@ impl TokenStream {
 type ParseIter<'a> = Peekable<Iter<'a, Token<'a>>>;
 type ParseResult = Result<MusubuToken, TokenStreamParseError>;
 
-#[cfg(test)]
-pub(crate) fn tokenize<'a>(tokens: &Tokens<'a>) -> Result<TokenStream, TokenStreamParseError> {
-    tokenize_located(tokens).map_err(|error| match error {
-        TokenStreamParseError::Located { error, .. } => *error,
-        error => error,
-    })
-}
-
 pub(crate) fn tokenize_located<'a>(
     tokens: &Tokens<'a>,
 ) -> Result<TokenStream, TokenStreamParseError> {

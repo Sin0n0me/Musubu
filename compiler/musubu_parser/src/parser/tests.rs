@@ -3,7 +3,8 @@
 
 #[cfg(test)]
 mod parser_cases {
-    use crate::{PackratAndPrattParser, common::tests::fixtures::*};
+    use crate::errors::ParseError;
+
     use alloc::boxed::Box;
     use alloc::string::{String, ToString};
     use alloc::vec::Vec;
@@ -308,18 +309,24 @@ mod parser_cases {
         }))
     }
 
+    fn parsed(source: &str) -> ASTNode {
+        let raw = musubu_lexer::tokenize(source).unwrap();
+        let mut items = crate::parse(&raw).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_eq!(items.len(), 1, "{source}");
+        alloc::rc::Rc::unwrap_or_clone(items.pop().unwrap())
+    }
+
     fn wrap_fn(src: &str) -> String {
         format!("fn main() {{ {src} }}")
     }
 
     fn parse_err(src: &str) {
-        let result = PackratAndPrattParser::new(tokenize_from_str(src)).parse();
-        assert!(
-            result.is_err(),
-            "expected error but parsed successfully: {}\n{:#?}",
-            src,
-            result.unwrap()
-        );
+        let raw = musubu_lexer::tokenize(src).unwrap();
+        match crate::parse(&raw) {
+            Err(ParseError::TokenStreamError(error)) => panic!("lexer rejected {src}: {error:?}"),
+            Err(_) => {}
+            Ok(items) => panic!("expected a syntax error in {src}, got {items:#?}"),
+        }
     }
 
     // 必ずItemを含む必要がある
@@ -1041,10 +1048,7 @@ mod parser_cases {
             ("let a = (1 + );", "let a = (1 + 2);"),
             ("while a { if b { } else }", "while a { if b { } else {} }"),
         ] {
-            let source = wrap_fn(valid);
-            PackratAndPrattParser::new(tokenize_from_str(&source))
-                .parse()
-                .unwrap_or_else(|error| panic!("rejected {source}: {error:?}"));
+            parsed_fn(valid);
             parse_err(&wrap_fn(invalid));
         }
     }
