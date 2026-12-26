@@ -258,6 +258,18 @@ impl IRCompiler {
                 });
                 return Ok(None);
             }
+            HIRExpression::Unary { op, operand } => {
+                let operand = self
+                    .compile_expr(operand)?
+                    .ok_or(IRCompileError::ExpectRegister)?;
+                let dst = self.alloc_register();
+                self.code.push(Instruction::Unary {
+                    dst,
+                    op: op.clone(),
+                    operand,
+                });
+                dst
+            }
             HIRExpression::BinOp { .. } | HIRExpression::CmpOp { .. } => {
                 self.compile_binary(expr)?
             }

@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::rc::Rc;
 use musubu_ast::{ASTNode, AssignOperator, Expression, NodeMaker};
-use musubu_primitive::{BinaryOperator, ComparisonOperator, LogicalOperator};
+use musubu_primitive::{BinaryOperator, ComparisonOperator, LogicalOperator, UnaryOperator};
 use musubu_span::{Span, SpannedBox};
 
 impl PackratAndPrattParser {
@@ -50,7 +50,9 @@ impl PackratAndPrattParser {
                     let span = self.make_span(&key);
                     make_ast_from_operator(span, &op, Some(lhs), None, Some(rhs))?
                 } else {
-                    lhs
+                    return Err(ParseError::Unsupported {
+                        feature: "postfix `?`",
+                    });
                 };
                 continue;
             }
@@ -105,13 +107,6 @@ impl PackratAndPrattParser {
         if self.tokens.get_operator() == Some(&MusubuOperator::LeftParenthesis) {
             return self.parse_tuple_expression();
         }
-        // 演算子以外はExpressionとしてパース
-        if matches!(
-            self.tokens.get_operator(),
-            Some(MusubuOperator::Binary(BinaryOperator::Subtract))
-        ) {
-            return self.parse_negative_literal();
-        }
         if self.tokens.get_operator() == Some(&MusubuOperator::LeftBrackets) {
             return self
                 .parse_array_expression()?
@@ -142,25 +137,32 @@ impl PackratAndPrattParser {
             return lhs.ok_or(ParseError::NotMatch);
         }
 
-        // その他演算子
-        if op.get_prefix_binding_power().is_some() {
-            return Err(ParseError::Unsupported {
-                feature: "unary operators",
-            });
+        let Some(power) = op.get_prefix_binding_power() else {
+            return Err(ParseError::UnexpectedOperator);
+        };
+        let operator = match op {
+            MusubuOperator::Binary(BinaryOperator::Subtract) => UnaryOperator::Negate,
+            MusubuOperator::Logical(LogicalOperator::Not) => UnaryOperator::Not,
+            _ => return Err(ParseError::UnexpectedOperator),
+        };
+        let key = self.make_key("UnaryExpression");
+        self.tokens.next();
+        // Keep the sign on literals so the minimum signed integer can be represented.
+        if operator == UnaryOperator::Negate && self.tokens.get_literal().is_some() {
+            return self.parse_negative_literal(self.make_span(&key).start);
         }
-        Err(ParseError::UnexpectedOperator)
+        let operand = self.get_expr(|parser| parser.pratt_parse(power))?;
+        Ok(Rc::new(
+            Expression::Unary { operator, operand }.make_node(self.make_span(&key)),
+        ))
     }
 
-    fn parse_negative_literal(&mut self) -> Result<Rc<ASTNode>, ParseError> {
-        let start = self.tokens.get().ok_or(ParseError::UnexpectedEof)?.position;
-        self.tokens.next();
+    fn parse_negative_literal(&mut self, start: u32) -> Result<Rc<ASTNode>, ParseError> {
         let literal = self
             .tokens
             .get_literal()
             .cloned()
-            .ok_or(ParseError::Unsupported {
-                feature: "negation of non-literal expressions",
-            })?;
+            .ok_or(ParseError::UnexpectedEof)?;
         let end = self.tokens.token_end(self.tokens.get_position());
         self.tokens.next();
         let mut literal = literal.into_literal()?;
@@ -171,7 +173,7 @@ impl PackratAndPrattParser {
         }
         Ok(Rc::new(literal.make_node(Span {
             file_id: 0,
-            start: start as u32,
+            start,
             end: end as u32,
         })))
     }

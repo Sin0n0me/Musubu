@@ -88,7 +88,10 @@ impl Instruction {
             IterDrop { iterator } => alloc::vec![*iterator],
             IterNext { iterator, dst, .. } => alloc::vec![*iterator, *dst],
             LoadConst { dst, .. } => alloc::vec![*dst],
-            Move { dst, src } => alloc::vec![*dst, *src],
+            Move { dst, src }
+            | Unary {
+                dst, operand: src, ..
+            } => alloc::vec![*dst, *src],
             BinOp { dst, lhs, rhs, .. } | Cmp { dst, lhs, rhs, .. } => {
                 alloc::vec![*dst, *lhs, *rhs]
             }

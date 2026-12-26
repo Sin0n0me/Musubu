@@ -515,6 +515,12 @@ impl<'b> Mul<&'b Matrix> for &Matrix {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum UnaryOperator {
+    Negate,
+    Not,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BinaryOperator {
     Addition,
     Subtract,

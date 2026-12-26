@@ -174,6 +174,10 @@ pub enum HIRExpression {
     },
 
     // 二項演算
+    Unary {
+        op: UnaryOperator,
+        operand: Box<HIRExpression>,
+    },
     BinOp {
         op: BinaryOperator,
         lhs: Box<HIRExpression>,
@@ -269,6 +273,7 @@ impl ToPrimitiveType for HIRExpression {
             Self::For { .. } | Self::Store { .. } => PrimitiveType::Unit,
             Self::Variable { id: _, symbol_type } => symbol_type.clone(),
             Self::CmpOp { .. } => PrimitiveType::Boolean,
+            Self::Unary { operand, .. } => operand.to_type(),
             Self::BinOp { op, lhs, rhs } => {
                 let left = lhs.to_type();
                 let right = rhs.to_type();

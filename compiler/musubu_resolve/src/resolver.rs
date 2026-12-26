@@ -204,6 +204,19 @@ impl<'a> Resolver<'a> {
                     };
                     Lowered { type_symbol, hir }
                 }
+                Expression::Unary { operator, operand } => {
+                    let operand = self.resolve_expression(&operand.as_ref_spanned())?;
+                    let type_symbol = self
+                        .type_checker
+                        .check_unary_operator(operator, operand.type_symbol)?;
+                    Lowered {
+                        type_symbol,
+                        hir: HIRExpression::Unary {
+                            op: operator.clone(),
+                            operand: alloc::boxed::Box::new(operand.hir),
+                        },
+                    }
+                }
                 Expression::Binary {
                     left,
                     right,

@@ -160,6 +160,9 @@ impl<'a> VM<'a> {
             Instruction::Move { dst, src } => {
                 frame.registers[dst.0] = frame.registers[src.0].clone();
             }
+            Instruction::Unary { dst, op, operand } => {
+                frame.registers[dst.0] = Self::eval_unary(op, &frame.registers[operand.0])?;
+            }
             Instruction::BinOp { dst, op, lhs, rhs } => {
                 let l = &frame.registers[lhs.0];
                 let r = &frame.registers[rhs.0];
