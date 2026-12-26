@@ -11,10 +11,7 @@ use musubu_span::Spanned;
 impl PackratAndPrattParser {
     // Type ::= TypeNoBounds
     pub(in crate::parser) fn parse_type(&mut self) -> ParseResult {
-        let key = self.make_key("Type");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "Type");
 
         let Ok(kind) = self.get_node(Self::parse_type_no_bounds) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
@@ -34,10 +31,7 @@ impl PackratAndPrattParser {
     //                | QualifiedPathInType
     //                | BareFunctionType
     fn parse_type_no_bounds(&mut self) -> ParseResult {
-        let key = self.make_key("TypeNoBounds");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TypeNoBounds");
 
         let result = self.or([Self::parse_tuple_type, Self::parse_type_path]);
         self.make_memo_from_result(key, result)
@@ -45,10 +39,7 @@ impl PackratAndPrattParser {
 
     // TypePath ::= `::`? TypePathSegment (`::` TypePathSegment)*
     fn parse_type_path(&mut self) -> ParseResult {
-        let key = self.make_key("TypePath");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TypePath");
 
         // `::`?
         if let Some(MusubuOperator::Path) = self.tokens.get_operator() {
@@ -102,10 +93,7 @@ impl PackratAndPrattParser {
 
     // TypePathSegment ::= PathIdentSegment (`::`? (GenericArgs | TypePathFn))?
     fn parse_type_path_segment(&mut self) -> ParseResult {
-        let key = self.make_key("TypePathSegment");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TypePathSegment");
 
         // PathIdentSegment
         let Ok(segment) = self.get_node(Self::parse_path_ident_segment) else {
@@ -143,10 +131,7 @@ impl PackratAndPrattParser {
 
     // TypePathFn ::= `(` TypePathFnInputs? `)` (`->` TypeNoBounds)?
     fn parse_type_path_fn(&mut self) -> ParseResult {
-        let key = self.make_key("TypePathFn");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TypePathFn");
 
         // `(`
         let Some(MusubuOperator::LeftParenthesis) = self.tokens.get_operator() else {
@@ -207,10 +192,7 @@ impl PackratAndPrattParser {
 
     // TypePathFnInputs ::= Type (`,` Type)* `,`?
     fn parse_type_path_inputs(&mut self) -> ParseResult {
-        let key = self.make_key("TypePathFnInputs");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TypePathFnInputs");
 
         // Type
         let Ok(first) = self.get_node(Self::parse_type) else {

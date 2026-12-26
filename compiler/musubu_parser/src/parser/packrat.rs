@@ -1,3 +1,17 @@
+// A failed alternative must remain a failure when revisited during backtracking.
+macro_rules! rule_key {
+    ($parser:expr, $rule:literal) => {{
+        let key = $parser.make_key($rule);
+        if let Some(cached) = $parser.get_memo(&key) {
+            return match cached {
+                crate::parser::packrat::MemoResult::Match { .. } => Ok(cached),
+                _ => Err(ParseError::NotMatch),
+            };
+        }
+        key
+    }};
+}
+
 mod parse_collection;
 mod parse_expression;
 mod parse_item;
@@ -74,11 +88,6 @@ pub(crate) struct PackratAndPrattParser {
 
 pub(crate) type ParseResult = Result<MemoResult, ParseError>;
 
-// TODO マクロで共通処理を纏める
-//
-// 仕様上想定していない場合には unreachable! マクロを使用
-// それ以外コンパイルエラーとして Err を返す
-//
 impl PackratAndPrattParser {
     pub fn new(tokens: TokenStream) -> Self {
         Self {
@@ -213,6 +222,31 @@ impl PackratAndPrattParser {
             .ok()
     }
 
+    // A non-empty list accepts one trailing comma. The caller owns the closing delimiter.
+    fn comma_separated<T>(
+        &mut self,
+        parse: fn(&mut Self) -> ParseResult,
+        extract: impl Fn(&ASTNode) -> Option<T>,
+    ) -> Result<Vec<T>, ParseError> {
+        use crate::lexer::token::MusubuOperator;
+        let mut values = Vec::new();
+        loop {
+            let node = self.get_node(parse)?;
+            values.push(extract(&node).ok_or(ParseError::UnexpectedAST)?);
+            if self.tokens.get_operator() != Some(&MusubuOperator::Comma) {
+                break;
+            }
+            self.tokens.next();
+            if matches!(
+                self.tokens.get_operator(),
+                Some(MusubuOperator::RightParenthesis | MusubuOperator::RightBrace)
+            ) {
+                break;
+            }
+        }
+        Ok(values)
+    }
+
     // +
     fn one_or_more<F>(&mut self, function: F) -> Result<Vec<MemoResult>, ParseError>
     where
@@ -246,22 +280,12 @@ impl PackratAndPrattParser {
     }
 
     fn get_memo(&mut self, key: &MemoKey) -> Option<MemoResult> {
-        let memo = self.get_memo_uncheck(key)?;
-        if matches!(memo, MemoResult::Pending) {
-            return None; // 左再帰を起こしている
-        }
-
-        Some(memo)
-    }
-
-    fn get_memo_uncheck(&mut self, key: &MemoKey) -> Option<MemoResult> {
-        // メモが存在した場合はその内容を返す
         if let Some(memo) = self.memo.get(key) {
             match memo {
                 MemoResult::Match { next_position, .. } => {
                     self.tokens.set_position(*next_position);
                 }
-                MemoResult::Pending => (),
+                MemoResult::Pending => return None,
                 MemoResult::NotMatch => (),
             }
 

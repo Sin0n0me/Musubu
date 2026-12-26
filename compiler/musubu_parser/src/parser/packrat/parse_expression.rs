@@ -1,17 +1,3 @@
-// A failed alternative must remain a failure when revisited during backtracking.
-macro_rules! rule_key {
-    ($parser:expr, $rule:literal) => {{
-        let key = $parser.make_key($rule);
-        if let Some(cached) = $parser.get_memo(&key) {
-            return match cached {
-                crate::parser::packrat::MemoResult::Match { .. } => Ok(cached),
-                _ => Err(ParseError::NotMatch),
-            };
-        }
-        key
-    }};
-}
-
 mod control;
 mod parse_loop_expr;
 mod parse_path;
@@ -118,49 +104,16 @@ impl PackratAndPrattParser {
     // CallParams ::= Expression ( `,` Expression )* `,`?
     pub(super) fn parse_call_params(&mut self) -> ParseResult {
         let key = rule_key!(self, "CallParams");
-
         if self.tokens.get_operator() == Some(&MusubuOperator::RightParenthesis) {
             return self.make_memo_from_node(key, Rc::new(ASTNode::CallParams(Vec::new())));
         }
-
-        // Expression
-        let Ok(expr) = self.get_expr(Self::parse_expression) else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-
-        // ( `,` Expression )*
-        let params = self.zero_or_more(|parser: &mut Self| -> ParseResult {
-            let Some(MusubuOperator::Comma) = parser.tokens.get_operator() else {
-                return Err(ParseError::NotMatch);
-            };
-            parser.tokens.next();
-            parser.parse_expression()
+        let values = self.comma_separated(Self::parse_expression, |node| match node {
+            ASTNode::Expression(value) => Some(value.clone()),
+            _ => None,
         });
-
-        // 変換
-        let params = params
-            .into_iter()
-            .map(|memo| {
-                let Some(node) = memo.get_node().as_deref().cloned() else {
-                    return Err(ParseError::NotMatch);
-                };
-                let ASTNode::Expression(expr) = node else {
-                    unreachable!();
-                };
-                Ok(expr)
-            })
-            .collect::<Result<Vec<_>, _>>();
-        let Ok(mut params) = params else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-
-        params.insert(0, expr);
-
-        if let Some(MusubuOperator::Comma) = self.tokens.get_operator() {
-            self.tokens.next();
-        };
-
-        let node = ASTNode::CallParams(params);
-        self.make_memo_from_node(key, Rc::new(node))
+        match values {
+            Ok(values) => self.make_memo_from_node(key, Rc::new(ASTNode::CallParams(values))),
+            Err(error) => self.make_memo_from_result(key, Err(error)),
+        }
     }
 }

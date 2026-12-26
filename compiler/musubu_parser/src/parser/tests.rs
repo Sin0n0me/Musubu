@@ -630,6 +630,21 @@ mod parser_cases {
     }
 
     #[test]
+    fn comma_separated_lists_require_separators_and_allow_one_trailing_comma() {
+        for source in [
+            "fn f(x: i32, y: i32,) { g(x, y,); }",
+            "struct S { x: i32, y: i32, }",
+            "enum E { A, B { x: i32, y: i32, }, }",
+        ] {
+            parsed(source);
+            parse_err(&source.replacen(',', "", 1));
+            parse_err(&source.replacen(',', ",,", 1));
+        }
+        parse_err("enum E { A { x: i32 y: i32 } }");
+        parse_err("fn f() { g(x,,y); }");
+    }
+
+    #[test]
     fn rejects_malformed_items() {
         for source in [
             ";",

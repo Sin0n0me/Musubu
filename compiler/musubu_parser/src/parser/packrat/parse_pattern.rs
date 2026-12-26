@@ -11,10 +11,7 @@ use musubu_span::Spanned;
 impl PackratAndPrattParser {
     // Pattern ::= `|`? PatternNoTopAlt ( `|` PatternNoTopAlt )*
     pub(in crate::parser) fn parse_pattern(&mut self) -> ParseResult {
-        let key = self.make_key("Pattern");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "Pattern");
 
         if let Some(BinaryOperator::Or) = self.tokens.get_binary_operator() {
             self.tokens.next();
@@ -71,10 +68,7 @@ impl PackratAndPrattParser {
 
     // PatternNoTopAlt ::= PatternWithoutRange | RangePattern
     pub(in crate::parser) fn parse_pattern_no_top_alt(&mut self) -> ParseResult {
-        let key = self.make_key("PatternNoTopAlt");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "PatternNoTopAlt");
 
         let result = self.parse_pattern_without_range();
         self.make_memo_from_result(key, result)
@@ -87,10 +81,7 @@ impl PackratAndPrattParser {
         if self.tokens.get_operator() == Some(&MusubuOperator::LeftParenthesis) {
             return self.parse_tuple_pattern();
         }
-        let key = self.make_key("PatternWithoutRange");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "PatternWithoutRange");
         if self.tokens.get_operator() == Some(&crate::lexer::token::MusubuOperator::Underscore) {
             self.tokens.next();
             return self.make_memo_from(key, Pattern::None);
@@ -106,10 +97,7 @@ impl PackratAndPrattParser {
     //                  | INTEGER_LITERAL
     //                  | FLOAT_LITERAL
     fn parse_literal_pattern(&mut self) -> ParseResult {
-        let key = self.make_key("LiteralPattern");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "LiteralPattern");
 
         if matches!(self.tokens.get_keyword(), Some(MusubuKeyword::True)) {
             self.tokens.next();
@@ -133,10 +121,7 @@ impl PackratAndPrattParser {
 
     // IDENTIFIERPattern ::= `ref`? `mut`? IDENTIFIER (`@` PatternNoTopAlt )?
     fn parse_identifier_pattern(&mut self) -> ParseResult {
-        let key = self.make_key("IDENTIFIERPattern");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "IDENTIFIERPattern");
 
         let is_ref = matches!(self.tokens.get_keyword(), Some(MusubuKeyword::Ref));
         if is_ref {

@@ -11,10 +11,7 @@ use musubu_span::Spanned;
 impl PackratAndPrattParser {
     // PathInExpression ::= `::`? PathExprSegment ( `::` PathExprSegment )*
     pub(super) fn parse_path_in_expression(&mut self) -> ParseResult {
-        let key = self.make_key("PathInExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "PathInExpression");
 
         // `::`?
         if let Some(MusubuOperator::Path) = self.tokens.get_operator() {
@@ -64,10 +61,7 @@ impl PackratAndPrattParser {
 
     // PathExprSegment ::= PathIdentSegment ( `::` GenericArgs )?
     fn parse_path_expr_segment(&mut self) -> ParseResult {
-        let key = self.make_key("PathExprSegment");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "PathExprSegment");
 
         // PathIdentSegment
         let Ok(result) = self.get_node(Self::parse_path_ident_segment) else {
@@ -106,10 +100,7 @@ impl PackratAndPrattParser {
 
     // PathIdentSegment ::= IDENTIFIER
     pub(in crate::parser) fn parse_path_ident_segment(&mut self) -> ParseResult {
-        let key = self.make_key("PathIdentSegment");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "PathIdentSegment");
 
         let Some(ident) = self.tokens.get_identifier() else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
@@ -126,12 +117,9 @@ impl PackratAndPrattParser {
 
     // GenericArgs ::= `<` `>` | `<` ( GenericArg `,` )* GenericArg `,`? `>`
     pub(in crate::parser) fn parse_generic_args(&mut self) -> ParseResult {
-        let key = self.make_key("GenericArgs");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "GenericArgs");
 
-        self.or([
+        let result = self.or([
             // `<` `>`
             |parser: &mut Self| -> ParseResult {
                 let Some(ComparisonOperator::LessThan) = parser.tokens.get_comparison_operator()
@@ -179,15 +167,13 @@ impl PackratAndPrattParser {
                     parser.tokens.get_position(),
                 ))
             },
-        ])
+        ]);
+        self.make_memo_from_result(key, result)
     }
 
     // GenericArg ::= Type | GenericArgsConst | GenericArgsBinding | GenericArgsBounds
     fn parse_generic_arg(&mut self) -> ParseResult {
-        let key = self.make_key("GenericArg");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "GenericArg");
         let result = self.or([
             Self::parse_type,
             Self::parse_generic_args_const,
@@ -199,10 +185,7 @@ impl PackratAndPrattParser {
 
     // GenericArgsConst ::= BlockExpression | LiteralExpression | `-` LiteralExpression | SimplePathSegment
     fn parse_generic_args_const(&mut self) -> ParseResult {
-        let key = self.make_key("GenericArgsConst");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "GenericArgsConst");
         let result = self.or([
             Self::parse_block_expression,
             Self::parse_literal_expression,
@@ -213,10 +196,7 @@ impl PackratAndPrattParser {
 
     // GenericArgsBinding ::= IDENTIFIER GenericArgs? `=` Type
     fn parse_generic_args_binding(&mut self) -> ParseResult {
-        let key = self.make_key("GenericArgsBinding");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "GenericArgsBinding");
 
         // IDENTIFIER
         let Some(_ident) = self.tokens.get_identifier() else {
@@ -238,10 +218,7 @@ impl PackratAndPrattParser {
 
     // GenericArgsBounds ::= IDENTIFIER GenericArgs? `:` TypeParamBounds
     fn parse_generic_args_bounds(&mut self) -> ParseResult {
-        let key = self.make_key("GenericArgsBounds");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "GenericArgsBounds");
 
         let Some(_ident) = self.tokens.get_identifier() else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
@@ -264,10 +241,7 @@ impl PackratAndPrattParser {
 
     // SimplePathSegment ::= IDENTIFIER
     fn parse_simple_path_segment(&mut self) -> ParseResult {
-        let key = self.make_key("SimplePathSegment");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "SimplePathSegment");
 
         // IDENTIFIER
         let Some(ident) = self.tokens.get_identifier() else {
@@ -283,10 +257,7 @@ impl PackratAndPrattParser {
 
     // QualifiedPathInExpression ::= QualifiedPathType (`::` PathExprSegment)+
     pub(super) fn parse_qualified_path_in_expression(&mut self) -> ParseResult {
-        let key = self.make_key("QualifiedPathInExpression");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "QualifiedPathInExpression");
 
         // QualifiedPathType
         let Ok(_) = self.parse_type() else {
