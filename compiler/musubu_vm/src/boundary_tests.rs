@@ -229,7 +229,7 @@ macro_rules! integer_boundaries {
                         BinaryOperator::Divide if b != 0 => Some(i128::from(a) / i128::from(b)),
                         _ => None,
                     };
-                    let actual = vectors::checked_integer(&op, &Integer::$variant(a), &Integer::$variant(b));
+                    let actual = arithmetic::checked_integer(&op, &Integer::$variant(a), &Integer::$variant(b));
                     match expected.and_then(|value| <$ty>::try_from(value).ok()) {
                         Some(value) => assert!(matches!(actual, Ok(Integer::$variant(found)) if found == value), "{a:?} {op:?} {b:?}: {actual:?}"),
                         None if matches!(op, BinaryOperator::Divide) && b == 0 => assert!(matches!(actual, Err(VMError::DivisionByZero))),

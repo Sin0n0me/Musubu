@@ -130,9 +130,7 @@ fn product(a: &[Vec<Value>], b: &[Vec<Value>]) -> VMResult<Vec<Vec<Value>>> {
 
 fn scalar_op(op: &BinaryOperator, a: &Value, b: &Value) -> VMResult<Value> {
     match (a, b) {
-        (Value::Integer(a), Value::Integer(b)) => {
-            super::vectors::checked_integer(op, a, b).map(Value::Integer)
-        }
+        (Value::Integer(a), Value::Integer(b)) => checked_integer(op, a, b).map(Value::Integer),
         (Value::Float(_), Value::Float(_)) => VM::eval_binop(op, a, b),
         _ => Err(VMError::InvalidOperand),
     }
