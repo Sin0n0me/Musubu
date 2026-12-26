@@ -36,10 +36,11 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|kind| {
                 let ASTNode::EnumItems(items) = kind.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                items.clone()
+                Ok(items.clone())
             })
+            .transpose()?
             .unwrap_or_default();
 
         if self.tokens.get_operator() != Some(&MusubuOperator::RightBrace) {

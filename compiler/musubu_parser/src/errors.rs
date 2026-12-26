@@ -81,7 +81,7 @@ impl fmt::Display for ParseError {
             Self::UnexpectedEof => write!(f, "unexpected end of input"),
             Self::UnexpectedAST | Self::NotMatch => write!(f, "unexpected token in syntax"),
             Self::UnexpectedOperator => write!(f, "unexpected operator"),
-            Self::Recursed => write!(f, "invalid recursive syntax"),
+            Self::Recursed => write!(f, "syntax nesting limit exceeded"),
             Self::FloatErr(error) => write!(f, "invalid floating-point literal: {error}"),
             Self::IntErr(error) => write!(f, "invalid integer literal: {error}"),
         }

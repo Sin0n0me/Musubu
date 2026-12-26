@@ -116,11 +116,16 @@ fn token_validation_is_read_only_and_rejects_invalid_inputs() {
 }
 
 #[test]
-fn rejected_data_flow_keeps_previous_program_and_token() {
+fn rejected_source_keeps_previous_program_and_token() {
     let mut engine = engine("fn f() -> i32 { 41 }");
     let mut token = MusubuFunctionToken::default();
     assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
+    let invalid_type = format!("fn f(x: {}i32) {{}}", "vec2mat2x2".repeat(1024));
     for source in [
+        invalid_type.as_str(),
+        "fn f(x: Callback(i32)) {}",
+        "fn f() -> i32() {}",
+        "fn f(x: Callback::()) {}",
         "fn f() -> i32 {}",
         "fn f() -> i32 { if true { 42 } }",
         "fn f() -> i32 { let x: i32; x }",
@@ -132,11 +137,80 @@ fn rejected_data_flow_keeps_previous_program_and_token() {
         let diagnostic = unsafe { slice::from_raw_parts(diagnostic.cast::<u8>(), length) };
         let diagnostic = str::from_utf8(diagnostic).unwrap();
         assert!(diagnostic.contains("error:"));
+        if source.contains("Callback") || source.contains("i32()") {
+            assert!(
+                diagnostic.contains("function-style type paths"),
+                "{diagnostic}"
+            );
+        }
         assert!(diagnostic.contains("<input>:1:"));
         assert!(diagnostic.contains('^'));
         let result = call_token(&mut engine, &token).unwrap();
         assert_eq!(read_scalar(&mut engine, &result).signed_value, 41);
     }
+}
+
+#[test]
+fn excessive_nesting_is_a_located_error_and_does_not_invalidate_tokens() {
+    let mut engine = engine("fn f() -> i32 { 41 }");
+    let mut token = MusubuFunctionToken::default();
+    assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
+    for (prefix, repeated, suffix) in [
+        ("fn f() { ", "!", "true }"),
+        ("fn f() { ", "(", "1 }"),
+        ("fn f() { ", "{", " }"),
+        ("fn f() { ", "if true {} else ", "{} }"),
+        ("fn f() { 1", "+1", " }"),
+        ("fn f() { a", ".x", " }"),
+        ("fn f(x: ", "(", "i32) {}"),
+        ("fn f(x: ", "T<", "i32) {}"),
+        ("fn f() { let ", "a @ ", "x = 1; }"),
+        ("fn f() { match x { ", "E::V(", "y => 0 } }"),
+    ] {
+        let source = format!("{prefix}{}{suffix}", repeated.repeat(2048));
+        assert!(!unsafe { crate::compile(&mut engine, source.as_ptr().cast(), source.len()) });
+        let message = engine.compile_error();
+        assert!(
+            message.contains("syntax nesting limit exceeded"),
+            "{prefix}{repeated}"
+        );
+        assert!(message.contains("<input>:1:") && message.contains('^'));
+        let result = call_token(&mut engine, &token).unwrap();
+        assert_eq!(read_scalar(&mut engine, &result).signed_value, 41);
+    }
+    let mut types = (0..128)
+        .map(|i| format!("struct T{i} {{ next: T{} }} ", i + 1))
+        .collect::<Vec<_>>();
+    types.push(String::from("struct T128 { value: i32 }"));
+    for _ in 0..2 {
+        let source = types.concat();
+        assert!(!unsafe { crate::compile(&mut engine, source.as_ptr().cast(), source.len()) });
+        assert!(
+            engine
+                .compile_error()
+                .contains("type expansion limit exceeded")
+        );
+        assert!(unsafe { is_function_token_valid(&engine, &token) });
+        types.reverse();
+    }
+    let wide = format!(
+        "enum E {{ A }} fn f(x: ({})) {{ match x {{ _ => {{}} }} }}",
+        "E,".repeat(256)
+    );
+    assert!(!compile(&mut engine, &wide));
+    assert!(
+        engine
+            .compile_error()
+            .contains("match coverage nesting limit exceeded")
+    );
+    let boundary = format!("fn f() -> i32 {{ 1{} }}", "+1".repeat(64));
+    assert!(
+        compile(&mut engine, &boundary),
+        "{}",
+        engine.compile_error()
+    );
+    let flat = format!("fn f() {{ {} }}", "1;".repeat(256));
+    assert!(compile(&mut engine, &flat), "{}", engine.compile_error());
 }
 
 #[test]
@@ -258,4 +332,41 @@ fn tokens_survive_each_failed_compile_stage_but_never_successful_replacement() {
         let value = call_token(&mut engine, &token).unwrap();
         assert_eq!(read_scalar(&mut engine, &value).signed_value, expected);
     }
+}
+
+#[test]
+fn deeply_nested_enum_handles_leave_the_last_valid_input_usable() {
+    let mut engine = engine("fn f() {}");
+    let mut value = scalar(&mut engine, integer(1));
+    for _ in 0..64 {
+        value = enumeration(&mut engine, "E", "V", &[&value]);
+    }
+    let fields = pointers(&[&value]);
+    let error = receive(&mut engine, |e, out| unsafe {
+        value_create_enum(
+            e,
+            b"E".as_ptr().cast(),
+            1,
+            b"V".as_ptr().cast(),
+            1,
+            fields.as_ptr(),
+            1,
+            out,
+        )
+    })
+    .unwrap_err();
+    assert_eq!(error, "enum nesting limit exceeded");
+    assert_eq!(enum_names(&value), (String::from("E"), String::from("V")));
+}
+
+#[cfg(panic = "unwind")]
+#[test]
+fn runtime_unwind_leaves_output_unchanged_and_engine_reusable() {
+    let mut engine = engine("fn f() {}");
+    let mut output = 7;
+    assert!(!unsafe { write_result(&mut engine, &mut output, |_| panic!("simulated failure")) });
+    assert_eq!(output, 7);
+    assert_eq!(engine.runtime_error(), "error: internal runtime failure");
+    call(&mut engine, "f", &[]).unwrap();
+    assert!(engine.runtime_error().is_empty());
 }

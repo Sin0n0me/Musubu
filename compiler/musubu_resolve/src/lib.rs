@@ -73,6 +73,7 @@ impl ResolveMode {
 #[derive(Debug)]
 struct Resolver<'a> {
     resolve_mode: ResolveMode,
+    expression_depth: usize,
     loops: alloc::vec::Vec<LoopContext>,
     name_resolver: NameResolver<'a>,
     type_checker: TypeChecker,
@@ -107,6 +108,7 @@ impl<'a> Resolver<'a> {
     ) -> Self {
         Self {
             resolve_mode,
+            expression_depth: 0,
             loops: alloc::vec::Vec::new(),
             name_resolver: NameResolver::new(project_name),
             type_checker: TypeChecker::new(),

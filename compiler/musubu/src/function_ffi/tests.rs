@@ -463,6 +463,21 @@ fn vm_bounds_and_overflow_failures_leave_output_unchanged() {
 }
 
 #[test]
+fn oversized_repeats_report_a_vm_error_before_allocating_and_allow_recovery() {
+    let mut engine = engine(
+        "fn huge() { let a = [1; 4294967295u32]; }
+         fn nested() { let a = [[1; 4096]; 4096]; }
+         fn ok() -> i32 { let mut sum = 0; for x in [7; 2] { sum += x; } sum }",
+    );
+    for name in ["huge", "nested"] {
+        let message = call(&mut engine, name, &[]).unwrap_err();
+        assert!(message.contains("ArraySizeLimitExceeded"), "{message}");
+        assert!(message.contains("<input>:") && message.contains('^'));
+        assert_eq!(call(&mut engine, "ok", &[]).unwrap().signed_value, 14);
+    }
+}
+
+#[test]
 fn execution_limits_stop_loops_and_recursion_and_allow_recovery() {
     let mut engine = engine(
         "fn spin() { loop {} } fn recurse(n: i32) -> i32 { if n == 0 { 1 } else { recurse(n - 1) } } fn ok() -> i32 { 7 }",

@@ -3,6 +3,7 @@ pub enum VMError {
     InvalidOperand,
     StackOverflow,
     InstructionLimitExceeded,
+    ArraySizeLimitExceeded,
     DivisionByZero,
     ArithmeticOverflow,
     IllegalFunctionCall,
