@@ -3,27 +3,22 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{rc::Rc, string::ToString, vec, vec::Vec};
+use alloc::{rc::Rc, string::ToString};
 use musubu_ast::{ASTNode, Item, StructField, Visibility};
 use musubu_span::Spanned;
 
 impl PackratAndPrattParser {
     // Struct ::= StructStruct | TupleStruct
     pub(in crate::parser) fn parse_struct(&mut self) -> ParseResult {
-        let key = self.make_key("Struct");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "Struct");
 
-        self.or([Self::parse_struct_struct, Self::parse_tuple_struct])
+        let result = self.or([Self::parse_struct_struct, Self::parse_tuple_struct]);
+        self.make_memo_from_result(key, result)
     }
 
     // StructStruct ::= `struct` IDENTIFIER GenericParams? WhereClause? ( `{` StructFields? `}` | `;` )
     fn parse_struct_struct(&mut self) -> ParseResult {
-        let key = self.make_key("StructStruct");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "StructStruct");
 
         // `struct`
         let Some(MusubuKeyword::Struct) = self.tokens.get_keyword() else {
@@ -78,55 +73,20 @@ impl PackratAndPrattParser {
 
     // StructFields ::= StructField (`,` StructField)* `,`?
     pub(in crate::parser) fn parse_struct_fields(&mut self) -> ParseResult {
-        let key = self.make_key("StructFields");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-
-        let Ok(first) = self.get_node(Self::parse_struct_field) else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-
-        let mut fields = vec![first];
-
-        let rest = self.zero_or_more(|parser: &mut Self| {
-            if let Some(MusubuOperator::Comma) = parser.tokens.get_operator() {
-                parser.tokens.next();
-            }
-            parser.parse_struct_field()
+        let key = rule_key!(self, "StructFields");
+        let values = self.comma_separated(Self::parse_struct_field, |node| match node {
+            ASTNode::StructField(value) => Some(value.clone()),
+            _ => None,
         });
-
-        for memo in rest {
-            let Some(kind) = memo.get_node() else {
-                continue;
-            };
-            fields.push(kind);
+        match values {
+            Ok(values) => self.make_memo_from_node(key, Rc::new(ASTNode::StructFields(values))),
+            Err(error) => self.make_memo_from_result(key, Err(error)),
         }
-
-        if let Some(MusubuOperator::Comma) = self.tokens.get_operator() {
-            self.tokens.next();
-        }
-
-        let fields = fields
-            .into_iter()
-            .filter_map(|kind| {
-                if let ASTNode::StructField(field) = kind.as_ref() {
-                    Some(field.clone())
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-
-        self.make_memo_from_node(key, Rc::new(ASTNode::StructFields(fields)))
     }
 
     // StructField ::= Visibility? IDENTIFIER `:` Type
     fn parse_struct_field(&mut self) -> ParseResult {
-        let key = self.make_key("StructField");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "StructField");
 
         // visibility
         // TODO
@@ -171,10 +131,7 @@ impl PackratAndPrattParser {
 
     // TupleStruct ::= `struct` IDENTIFIER GenericParams? `(` TupleFields? `)` WhereClause? `;`
     fn parse_tuple_struct(&mut self) -> ParseResult {
-        let key = self.make_key("TupleStruct");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
+        let key = rule_key!(self, "TupleStruct");
         self.make_memo_from_result(key, Err(ParseError::NotMatch))
     }
 
