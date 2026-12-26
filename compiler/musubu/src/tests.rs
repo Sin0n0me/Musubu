@@ -72,6 +72,8 @@ fn integer_arithmetic_overflow() {
         "fn main() -> i32 { -2147483648 - 1 }",
         "fn main() -> i32 { 2147483647 * 2 }",
         "fn main() -> i32 { -2147483648 / -1 }",
+        "fn main() -> i32 { let x = -2147483648; -x }",
+        "fn main() { let x = -128i8; -x; }",
         "fn main() { vec1i8(127i8) + vec1i8(1i8); }",
         "fn main() { vec1u8(0u8) - vec1u8(1u8); }",
         "fn main() { vec1i32(2147483647) * 2; }",

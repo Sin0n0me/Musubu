@@ -100,6 +100,11 @@ pub enum Instruction {
     },
 
     // 二項演算
+    Unary {
+        dst: Register,
+        op: UnaryOperator,
+        operand: Register,
+    },
     BinOp {
         dst: Register,
         op: BinaryOperator,

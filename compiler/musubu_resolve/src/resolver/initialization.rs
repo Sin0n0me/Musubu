@@ -120,7 +120,9 @@ impl Checker {
                 self.expression(lhs, state)?;
                 self.expression(rhs, state)
             }
-            Expr::ArrayRepeat { value, .. } => self.expression(value, state),
+            Expr::Unary { operand: value, .. } | Expr::ArrayRepeat { value, .. } => {
+                self.expression(value, state)
+            }
             Expr::Array { elements, .. }
             | Expr::Call {
                 arguments: elements,

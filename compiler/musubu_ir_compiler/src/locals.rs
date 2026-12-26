@@ -54,6 +54,7 @@ fn visit_expression(expression: &HIRExpression, count: &mut usize) {
             visit_expression(value, count);
         }
         HIRExpression::Variable { id, .. } => include(count, *id),
+        HIRExpression::Unary { operand, .. } => visit_expression(operand, count),
         HIRExpression::Store { target, value }
         | HIRExpression::StoreField { target, value, .. } => {
             include(count, *target);

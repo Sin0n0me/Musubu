@@ -142,6 +142,10 @@ pub enum Expression {
     },
     Literal(Spanned<Literal>),
     Path(Spanned<Path>),
+    Unary {
+        operator: UnaryOperator,
+        operand: SpannedBox<Expression>,
+    },
     Binary {
         operator: BinaryOperator,
         left: SpannedBox<Expression>,

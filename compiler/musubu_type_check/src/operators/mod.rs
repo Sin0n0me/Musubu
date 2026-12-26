@@ -9,6 +9,28 @@ use musubu_primitive::*;
 use musubu_scope::TypeSymbol;
 
 impl TypeChecker {
+    pub fn check_unary_operator(
+        &self,
+        operator: &UnaryOperator,
+        operand: TypeSymbol,
+    ) -> TypeCheckResult<TypeSymbol> {
+        let (op, reason) = match (operator, &operand.type_kind) {
+            (
+                UnaryOperator::Negate,
+                PrimitiveType::Integer { signed: true, .. } | PrimitiveType::Float { .. },
+            )
+            | (UnaryOperator::Not, PrimitiveType::Boolean | PrimitiveType::Integer { .. }) => {
+                return Ok(TypeSymbol::new(operand.type_kind));
+            }
+            (UnaryOperator::Negate, _) => ("-", "expected a signed integer or float"),
+            (UnaryOperator::Not, _) => ("!", "expected a boolean or integer"),
+        };
+        Err(TypeCheckError::InvalidOperation {
+            op: op.into(),
+            reason: format!("{reason}, found {}", operand.type_kind),
+        })
+    }
+
     pub fn check_binary_operator(
         &self,
         operator: &BinaryOperator,

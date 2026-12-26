@@ -1,6 +1,20 @@
 use super::*;
 
+diagnostic_tests! {
+    invalid_negation: "fn main() { -true; }" => "expected a signed integer or float";
+    unsigned_negation: "fn main(x: u32) { -x; }" => "expected a signed integer or float";
+    invalid_not: "fn main() { !1.0; }" => "expected a boolean or integer";
+    uninitialized_negation: "fn main() { let x: i32; -x; }" => "variable may be uninitialized";
+    unsupported_try: "fn main() { 1?; }" => "postfix";
+}
+
 execution_tests! {
+    negate_after_postfix: "fn main() -> i32 { -make()[1].x * 2 + 1 } fn make() -> mat2x1i32 { mat2x1i32(vec1i32(1),vec1i32(3)) }" => -5;
+    negate_grouped_once: "fn main() -> i32 { let mut x = 0; let y = -({ x += 1; x } + 2); x + y }" => -2;
+    negate_negative_zero: "fn main() -> i32 { let x = 0.0; if 1.0 / -x < 0.0 { 1 } else { 0 } }" => 1;
+    chained_not: "fn main() -> i32 { if !!true && !false { 1 } else { 0 } }" => 1;
+    bitwise_not: "fn main() -> i32 { if !0u8 == 255u8 { !1 } else { 0 } }" => -2;
+    unary_before_product: "fn main() -> i32 { let x = 3; -(x + 1) * -x }" => 12;
     recursive_factorial: "fn main() -> i32 { factorial(6) } fn factorial(n: i32) -> i32 { if n == 0 { 1 } else { n * factorial(n - 1) } }" => 720;
     grouped_rhs_lower_precedence: "fn main() -> i32 { 2 * (3 + 4) }" => 14;
     grouped_rhs_same_precedence: "fn main() -> i32 { 24 / (2 * 3) }" => 4;
