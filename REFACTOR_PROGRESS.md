@@ -1,4 +1,27 @@
-# Musubu リファクタリング検証記録
+# Musubu ネイティブ版のリファクタリング
+
+改訂版の開始点は cb34e6b。前回以降、テスト整理で通常テストは644件。ブランチ codex_improve_runtime_and_ffi、期限なし。
+
+| ID | 優先 | 依存 | 状態 | 対象と検証 |
+|---|---|---|---|---|
+| N0 | 高 | なし | COMPLETED | 基準ビルドと9操作のFFI測定。release DLL 2153984バイト。直前の644テストと静的解析も利用。 |
+| N1 | 高 | N0 | COMPLETED | 8f88e87。releaseで493+57件成功。parser/packrat の選択肢と型ノードの不要な確保を除く。構文と診断を検証。 |
+| N2 | 高 | N0 | COMPLETED | b31ced8。release 493件成功。musubu の診断バッファ貸出を共通化。null、長さ、借用期間を検証。 |
+| N3 | 高 | N0 | COMPLETED | 5533f04。493件成功、4×4の確保1→0。行列のバッファ変換を整理。列優先と失敗時の出力保持を検証。 |
+| DRIVER | 高 | N0 | COMPLETED | 96780c8。release全644件成功。コンパイル失敗の伝播と成功時の置き換えを分離し、診断と既存プログラム保持を確認。 |
+| N4 | 高 | N1–N3, DRIVER | COMPLETED | 操作別の測定、全体検証、成果物削除と改訂版20条件の照合。 |
+
+### 改訂版の照合
+
+- 第11節1～6。全20クレートについて cargo metadata --locked --offline --no-deps --format-version 1 と src の参照を照合した。57件の依存宣言の各識別子に参照があり、Cargoの依存解決に成功。旧記録の機能別配置を引き継ぎ、今回の変更はパーサ、ドライバ、FFIに限定した。Cargo.toml、Cargo.lock、CI、Cヘッダー、実行環境の構成は基準版と一致する。
+- 7～10。parser/packrat の選択肢17か所を固定長の関数ポインタ配列に変更し、型解析では既存のRcを再利用。選択順と失敗時の巻き戻しを保持。driver は構築中のエンジンを関数内に閉じ、成功時だけ呼び出し元のプログラムを交換する。各段階の位置情報の扱いを維持した。engine_ffi/diagnostic.rs はコンパイル・実行時の診断取得を集約し、公開関数名、UTF-8のバイト長、空の場合のnull、借用期間を維持。composite_ffi/matrix_buffer.rs は列優先での検証と変換を一巡で行い、全成分の検査後に一括コピーする。既存のf32/f64テストを拡張し、16成分を超える5列4行でバッファ前後も照合。
+- 14。cargo test -p musubu --release --offline --locked --quiet ffi_performance -- --ignored --nocapture --test-threads=1 で各2000回を測定。基準版cb34e6bと96780c8で、4×4コピーは1729→715 ns、割り当て1→0回。名前/IDの順で空関数1714/1230→2346/1603、スカラー3832/2547→2612/1843、行列18630/17238→17670/14625、入れ子26869/39987→22857/23478 ns。8操作の割り当て数は同一。単発計測であり速度差は参考値。release DLLは2153984→2152448バイト。ピークメモリと起動時間は専用の計測がなく未測定。
+- 15～17。製品ソースとテストの差分は16ファイル、158行追加、184行削除。上記の4コミットに分割。使用方法の変更はない。既存の推論・組み込み処理等の未実装箇所は下記の履歴に記載。旧版のWasm検証は今回の対象外。今回はネイティブのみ。
+
+- 11～13。Windows x64、Rust 1.88.0。cargo test --workspace --locked --offline --quiet と同コマンドの --release が各644件成功。cargo build --workspace --locked --offline は両プロファイルで成功。cargo check --workspace --all-targets --offline --locked、cargo clippy --workspace --all-targets --offline --locked -- -D warnings、cargo fmt --all -- --check、git diff cb34e6b HEAD --check 成功。開発中に配列の型推論とテストのimportを修正済み。PowerShellは署名制限により scripts/test-ffi.ps1 を読み込めず。MSVCで cl /std:c++17 /EHsc /W4 /WX により tests/ffi_smoke.cpp を直接コンパイル・リンクし、debug/release双方で FFI smoke checks passed。Linux CIはこのWindows環境では未実行。依存とライセンス設定は前回の検査から変更なし。
+- 18～20。全20条件を実装、テスト、公開API、制約と照合。cargo clean で1742ファイル、487.0 MiBを削除し、target消去を確認。進捗分類 PROGRESS、停滞0回。実行中処理、残作業なし。
+
+## 旧要件での記録（8f31cbf から c6c6852 まで）
 
 ブランチは `codex_improve_runtime_and_ffi`、比較元は `8f31cbf`。期限なし。プロジェクトの製品境界はRustのコンパイラ・VMとC ABI。入力のREFACTOR_GOAL.mdは依頼者のファイル。
 
