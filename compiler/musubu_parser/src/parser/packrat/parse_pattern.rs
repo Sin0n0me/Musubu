@@ -3,7 +3,7 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{boxed::Box, rc::Rc, string::ToString, vec, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::ToString, vec::Vec};
 use musubu_ast::{ASTNode, Literal, Pattern};
 use musubu_primitive::BinaryOperator;
 use musubu_span::Spanned;
@@ -95,10 +95,7 @@ impl PackratAndPrattParser {
             self.tokens.next();
             return self.make_memo_from(key, Pattern::None);
         }
-        let result = self.or(vec![
-            Self::parse_literal_pattern,
-            Self::parse_identifier_pattern,
-        ]);
+        let result = self.or([Self::parse_literal_pattern, Self::parse_identifier_pattern]);
         self.make_memo_from_result(key, result)
     }
 

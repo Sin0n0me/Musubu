@@ -3,7 +3,7 @@ use crate::{
     lexer::token::MusubuOperator,
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{boxed::Box, rc::Rc, vec, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use musubu_ast::{ASTNode, Path, PathSegment, TypeKind};
 use musubu_primitive::PrimitiveType;
 use musubu_span::Spanned;
@@ -19,11 +19,11 @@ impl PackratAndPrattParser {
         let Ok(kind) = self.get_node(Self::parse_type_no_bounds) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
-        let ASTNode::Type(t) = kind.as_ref() else {
+        let ASTNode::Type(_) = kind.as_ref() else {
             unreachable!();
         };
 
-        self.make_memo_from_node(key, Rc::new(ASTNode::Type(t.clone())))
+        self.make_memo_from_node(key, kind)
     }
 
     // TypeNoBounds ::= ParenthesizedType
@@ -39,7 +39,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        let result = self.or(vec![Self::parse_tuple_type, Self::parse_type_path]);
+        let result = self.or([Self::parse_tuple_type, Self::parse_type_path]);
         self.make_memo_from_result(key, result)
     }
 
@@ -121,7 +121,7 @@ impl PackratAndPrattParser {
                 if let Some(MusubuOperator::Path) = parser.tokens.get_operator() {
                     parser.tokens.next();
                 }
-                parser.or(vec![Self::parse_generic_args, Self::parse_type_path_fn])
+                parser.or([Self::parse_generic_args, Self::parse_type_path_fn])
             })
             .and_then(|memo| memo.get_node())
             .map(|node| {

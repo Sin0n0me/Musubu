@@ -131,7 +131,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        self.or(vec![
+        self.or([
             // `<` `>`
             |parser: &mut Self| -> ParseResult {
                 let Some(ComparisonOperator::LessThan) = parser.tokens.get_comparison_operator()
@@ -188,7 +188,7 @@ impl PackratAndPrattParser {
         if let Some(memo) = self.get_memo(&key) {
             return Ok(memo);
         }
-        let result = self.or(vec![
+        let result = self.or([
             Self::parse_type,
             Self::parse_generic_args_const,
             Self::parse_generic_args_binding,
@@ -203,7 +203,7 @@ impl PackratAndPrattParser {
         if let Some(memo) = self.get_memo(&key) {
             return Ok(memo);
         }
-        let result = self.or(vec![
+        let result = self.or([
             Self::parse_block_expression,
             Self::parse_literal_expression,
             Self::parse_simple_path_segment,

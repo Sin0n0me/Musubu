@@ -15,7 +15,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        self.or(vec![Self::parse_struct_struct, Self::parse_tuple_struct])
+        self.or([Self::parse_struct_struct, Self::parse_tuple_struct])
     }
 
     // StructStruct ::= `struct` IDENTIFIER GenericParams? WhereClause? ( `{` StructFields? `}` | `;` )

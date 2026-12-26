@@ -181,7 +181,7 @@ impl PackratAndPrattParser {
 
         let _vis = self.option(Self::parse_visibility);
 
-        let result = self.or(vec![
+        let result = self.or([
             Self::parse_function,
             Self::parse_struct,
             Self::parse_enumeration,
@@ -230,10 +230,7 @@ impl PackratAndPrattParser {
     }
 
     // |
-    fn or<F>(&mut self, functions: Vec<F>) -> ParseResult
-    where
-        F: FnOnce(&mut Self) -> ParseResult,
-    {
+    fn or<const N: usize>(&mut self, functions: [fn(&mut Self) -> ParseResult; N]) -> ParseResult {
         let position = self.tokens.get_position();
         for function in functions {
             let Ok(res) = function(self) else {
