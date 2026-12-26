@@ -210,7 +210,6 @@ version = "0.1.0"
 dependencies = [
  "musubu_engine",
  "musubu_ir_compiler",
- "musubu_lexer",
  "musubu_parser",
  "musubu_resolve",
  "musubu_span",

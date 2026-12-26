@@ -6,6 +6,7 @@ extern crate alloc;
 mod tests;
 
 pub mod errors;
+pub mod scanner;
 pub mod token;
 
 use crate::errors::TokenizeError;

@@ -46,8 +46,7 @@ mod parser_cases {
     }
 
     fn parsed(source: &str) -> ASTNode {
-        let raw = musubu_lexer::tokenize(source).unwrap();
-        let mut items = crate::parse(&raw).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        let mut items = crate::parse(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
         assert_eq!(items.len(), 1, "{source}");
         alloc::rc::Rc::unwrap_or_clone(items.pop().unwrap())
     }
@@ -57,8 +56,7 @@ mod parser_cases {
     }
 
     fn parse_err(src: &str) {
-        let raw = musubu_lexer::tokenize(src).unwrap();
-        match crate::parse(&raw) {
+        match crate::parse(src) {
             Err(ParseError::TokenStreamError(error)) => panic!("lexer rejected {src}: {error:?}"),
             Err(_) => {}
             Ok(items) => panic!("expected a syntax error in {src}, got {items:#?}"),
