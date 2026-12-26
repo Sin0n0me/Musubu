@@ -171,7 +171,6 @@ dependencies = [
  "musubu_engine",
  "musubu_primitive",
  "musubu_vm",
- "nalgebra",
 ]
 
 [[package]]
@@ -203,19 +202,18 @@ dependencies = [
  "musubu_hir",
  "musubu_primitive",
  "musubu_scope",
- "musubu_span",
 ]
 
 [[package]]
 name = "musubu_driver"
 version = "0.1.0"
 dependencies = [
- "musubu_ast",
  "musubu_engine",
  "musubu_ir_compiler",
  "musubu_lexer",
  "musubu_parser",
  "musubu_resolve",
+ "musubu_span",
 ]
 
 [[package]]
@@ -225,6 +223,7 @@ dependencies = [
  "musubu_cache",
  "musubu_ir",
  "musubu_primitive",
+ "musubu_span",
  "musubu_vm",
 ]
 
@@ -238,12 +237,6 @@ dependencies = [
 [[package]]
 name = "musubu_infer"
 version = "0.1.0"
-dependencies = [
- "musubu_ast",
- "musubu_primitive",
- "musubu_scope",
- "musubu_span",
-]
 
 [[package]]
 name = "musubu_ir"
@@ -270,7 +263,6 @@ name = "musubu_name_space"
 version = "0.1.0"
 dependencies = [
  "indexmap",
- "musubu_hir",
  "musubu_primitive",
  "musubu_scope",
  "twox-hash",
@@ -314,10 +306,7 @@ dependencies = [
 name = "musubu_scope"
 version = "0.1.0"
 dependencies = [
- "musubu_ast",
- "musubu_hir",
  "musubu_primitive",
- "musubu_span",
 ]
 
 [[package]]
@@ -332,7 +321,6 @@ dependencies = [
  "musubu_name_space",
  "musubu_primitive",
  "musubu_scope",
- "musubu_span",
 ]
 
 [[package]]
@@ -340,10 +328,8 @@ name = "musubu_vm"
 version = "0.1.0"
 dependencies = [
  "musubu_cache",
- "musubu_hir",
  "musubu_ir",
  "musubu_primitive",
- "nalgebra",
 ]
 
 [[package]]

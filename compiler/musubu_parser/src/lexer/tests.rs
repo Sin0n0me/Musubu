@@ -1,507 +1,244 @@
-#[cfg(test)]
-mod tests {
-    use crate::common::tests::tests::*;
-    use crate::errors::TokenStreamParseError;
-    use crate::lexer::token::MusubuOperator;
-    use crate::{
-        lexer::token::{FloatLiteral, MusubuLiteral},
-        *,
-    };
-    use alloc::string::ToString;
-    use alloc::vec;
-    use musubu_ast::*;
-    use musubu_lexer::{Tokens, token::*};
-    use musubu_primitive::*;
+use super::stream::{TokenStream, tokenize_located};
+use super::token::{FloatLiteral, MusubuLiteral, MusubuOperator};
+use crate::errors::TokenStreamParseError;
+use musubu_ast::AssignOperator;
+use musubu_lexer::token::{Symbol, TokenKind};
+use musubu_primitive::{BinaryOperator, ComparisonOperator};
 
-    fn check_vec(src: &str, input_tokens: &Tokens) {
-        let tokens = musubu_lexer::tokenize(src).unwrap();
-        assert_eq!(tokens.len(), input_tokens.len());
-
-        // このテストで位置はチェックしない
-        // このテスト見る責任ではないので
-        for (index, token1) in input_tokens.iter().enumerate() {
-            let token2 = tokens.get(index).unwrap();
-            assert_eq!(token1.token_kind, token2.token_kind);
-        }
+fn stream(source: &str, expected: &[TokenKind<'_>]) -> TokenStream {
+    let raw = musubu_lexer::tokenize(source).unwrap();
+    assert_eq!(raw.len(), expected.len(), "{source}");
+    for (token, kind) in raw.iter().zip(expected) {
+        assert_eq!(&token.token_kind, kind, "{source}");
     }
+    tokenize_located(&raw).unwrap_or_else(|error| panic!("{source}: {error:?}"))
+}
 
-    fn check_tokenize_err(tokens: Tokens, expect_err: TokenStreamParseError) {
-        match tokenize(&tokens) {
-            Err(err) => {
-                assert_eq!(err, expect_err);
-            }
-            Ok(tokens) => {
-                panic!("expected error: {tokens:#?}");
-            }
+fn check_literal(source: &str, raw: &[TokenKind<'_>], expected: MusubuLiteral) {
+    let mut tokens = stream(source, raw);
+    assert_eq!(tokens.get_literal(), Some(&expected), "{source}");
+    assert_eq!(tokens.token_end(0), source.len(), "{source}");
+    tokens.next();
+    assert!(tokens.get().is_none(), "{source}");
+}
+
+#[test]
+fn integer_suffixes() {
+    use TokenKind::{Identifier, Number};
+    for (source, raw, suffix) in [
+        ("123", &[Number("123")][..], None),
+        ("123i32", &[Number("123"), Identifier("i32")], Some("i32")),
+    ] {
+        check_literal(
+            source,
+            raw,
+            MusubuLiteral::Integer {
+                value: "123".into(),
+                suffix: suffix.map(Into::into),
+            },
+        );
+    }
+}
+
+#[test]
+fn decimal_fraction_and_suffix() {
+    use TokenKind::{Identifier, Number};
+    let dot = TokenKind::Symbol(Symbol::Dot);
+    for (source, raw, value, suffix) in [
+        ("1.", &[Number("1"), dot.clone()][..], "1.", None),
+        (
+            "1.23",
+            &[Number("1"), dot.clone(), Number("23")],
+            "1.23",
+            None,
+        ),
+        (
+            "1.23f32",
+            &[Number("1"), dot, Number("23"), Identifier("f32")],
+            "1.23",
+            Some("f32"),
+        ),
+    ] {
+        check_literal(
+            source,
+            raw,
+            MusubuLiteral::Float(FloatLiteral::Float {
+                value: value.into(),
+                suffix: suffix.map(Into::into),
+            }),
+        );
+    }
+}
+
+#[test]
+fn exponent_sign_case_and_suffix() {
+    use TokenKind::{Identifier, Number};
+    for (source, raw, positive, suffix) in [
+        ("1e10", &[Number("1"), Identifier("e10")][..], true, None),
+        ("1E10", &[Number("1"), Identifier("E10")], true, None),
+        (
+            "1e+10",
+            &[
+                Number("1"),
+                Identifier("e"),
+                TokenKind::Symbol(Symbol::Plus),
+                Number("10"),
+            ],
+            true,
+            None,
+        ),
+        (
+            "1e-10",
+            &[
+                Number("1"),
+                Identifier("e"),
+                TokenKind::Symbol(Symbol::Minus),
+                Number("10"),
+            ],
+            false,
+            None,
+        ),
+        (
+            "1e10f32",
+            &[Number("1"), Identifier("e10f32")],
+            true,
+            Some("f32"),
+        ),
+        (
+            "1e10f64",
+            &[Number("1"), Identifier("e10f64")],
+            true,
+            Some("f64"),
+        ),
+    ] {
+        check_literal(
+            source,
+            raw,
+            MusubuLiteral::Float(FloatLiteral::Exponent {
+                is_plus_exponent: positive,
+                significand: "1".into(),
+                exponent: "10".into(),
+                suffix: suffix.map(Into::into),
+            }),
+        );
+    }
+}
+
+#[test]
+fn malformed_numbers_report_the_error_at_the_number() {
+    use TokenStreamParseError::{InvalidFloatExponent, InvalidNumber, Located};
+    for (source, expected) in [
+        ("1e", InvalidFloatExponent),
+        ("1e.", InvalidFloatExponent),
+        ("1e+", InvalidFloatExponent),
+        ("1e-.", InvalidNumber),
+        ("1..", InvalidNumber),
+    ] {
+        let raw = musubu_lexer::tokenize(source).unwrap();
+        let Located { start, end, error } = tokenize_located(&raw).unwrap_err() else {
+            panic!("missing error location for {source}");
         };
+        assert_eq!(*error, expected, "{source}");
+        assert_eq!(start, 0, "{source}");
+        assert!((1..=source.len()).contains(&end), "{source}");
     }
+}
 
-    fn get_float_literal(stream: &TokenStream) -> FloatLiteral {
-        let Some(MusubuLiteral::Float(literal)) = stream.get_literal().cloned() else {
-            panic!("expected float");
-        };
-        literal
+#[test]
+fn identifiers_join_underscore_segments() {
+    use TokenKind::Identifier;
+    let underscore = TokenKind::Symbol(Symbol::Underscore);
+    for (source, raw) in [
+        ("abc", &[Identifier("abc")][..]),
+        ("abc123", &[Identifier("abc123")]),
+        (
+            "a_b_c",
+            &[
+                Identifier("a"),
+                underscore.clone(),
+                Identifier("b"),
+                underscore,
+                Identifier("c"),
+            ],
+        ),
+    ] {
+        let mut tokens = stream(source, raw);
+        assert_eq!(tokens.get_identifier(), Some(source), "{source}");
+        tokens.next();
+        assert!(tokens.get().is_none(), "{source}");
     }
+}
 
-    // 以下整数
+#[test]
+fn operators_use_the_longest_valid_match() {
+    use Symbol::{At, Dot, Equal, GreaterThan, Plus};
+    use TokenKind::Symbol as Op;
+    let mut shift = stream(">>=", &[Op(GreaterThan), Op(GreaterThan), Op(Equal)]);
+    assert_eq!(
+        shift.get_assign_operator(),
+        Some(&AssignOperator::RightShiftAssign)
+    );
+    shift.next();
+    assert!(shift.get().is_none());
 
-    // 123
-    #[test]
-    fn test_integer_basic() {
-        let check = |stream: TokenStream| match stream.get_literal().unwrap() {
-            MusubuLiteral::Integer { value, suffix } => {
-                assert_eq!(value, "123");
-                assert!(suffix.is_none());
-            }
-            _ => panic!("expected integer"),
-        };
+    let mut equal = stream("==", &[Op(Equal), Op(Equal)]);
+    assert_eq!(
+        equal.get_comparison_operator(),
+        Some(&ComparisonOperator::Equal)
+    );
+    equal.next();
+    assert!(equal.get().is_none());
 
-        let tokens = vec![num("123")];
-        let value = "123";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
+    let mut separate = stream(".+", &[Op(Dot), Op(Plus)]);
+    assert_eq!(separate.get_operator(), Some(&MusubuOperator::Dot));
+    separate.next();
+    assert_eq!(
+        separate.get_binary_operator(),
+        Some(&BinaryOperator::Addition)
+    );
+    separate.next();
+    assert!(separate.get().is_none());
+
+    let mut repeated = stream("@@@", &[Op(At), Op(At), Op(At)]);
+    for _ in 0..3 {
+        assert_eq!(repeated.get_operator(), Some(&MusubuOperator::At));
+        repeated.next();
     }
+    assert!(repeated.get().is_none());
+}
 
-    // 123i32
-    #[test]
-    fn test_integer_with_suffix() {
-        let check = |stream: TokenStream| match stream.get_literal().unwrap() {
-            MusubuLiteral::Integer { value, suffix } => {
-                assert_eq!(value, "123");
-                assert_eq!(suffix.as_deref(), Some("i32"));
-            }
-            _ => panic!("expected integer with suffix"),
-        };
+#[test]
+fn leading_dot_is_separate_from_the_integer() {
+    let mut tokens = stream(
+        ".5",
+        &[TokenKind::Symbol(Symbol::Dot), TokenKind::Number("5")],
+    );
+    assert_eq!(tokens.get_operator(), Some(&MusubuOperator::Dot));
+    tokens.next();
+    assert_eq!(
+        tokens.get_literal(),
+        Some(&MusubuLiteral::Integer {
+            value: "5".into(),
+            suffix: None
+        })
+    );
+    tokens.next();
+    assert!(tokens.get().is_none());
+}
 
-        let tokens = vec![num("123"), ident("i32")];
-        let value = "123i32";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 以下少数(正常)
-
-    // 1.23
-    #[test]
-    fn test_float_basic() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Float { value, suffix } => {
-                    assert_eq!(value, "1.23");
-                    assert!(suffix.is_none());
-                }
-                _ => panic!("expected float"),
-            }
-        };
-
-        let tokens = vec![num("1"), sym(Symbol::Dot), num("23")];
-        let value = "1.23";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1.23f32
-    #[test]
-    fn test_float_with_suffix() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Float { value, suffix } => {
-                    assert_eq!(value, "1.23");
-                    assert_eq!(suffix.as_deref(), Some("f32"));
-                }
-                _ => panic!("expected float with suffix"),
-            }
-        };
-
-        let tokens = vec![num("1"), sym(Symbol::Dot), num("23"), ident("f32")];
-        let value = "1.23f32";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e10
-    #[test]
-    fn test_exponent_simple() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Exponent {
-                    is_plus_exponent,
-                    significand,
-                    exponent,
-                    suffix,
-                } => {
-                    assert!(is_plus_exponent);
-                    assert_eq!(significand, "1");
-                    assert_eq!(exponent, "10");
-                    assert!(suffix.is_none());
-                }
-                _ => panic!("expected exponent"),
-            }
-        };
-
-        let tokens = vec![num("1"), ident("e10")];
-        let value = "1e10";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e-10
-    #[test]
-    fn test_exponent_negative() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Exponent {
-                    is_plus_exponent,
-                    significand,
-                    exponent,
-                    ..
-                } => {
-                    assert!(!is_plus_exponent);
-                    assert_eq!(exponent, "10");
-                    assert_eq!(significand, "1");
-                }
-                _ => panic!("expected exponent"),
-            }
-        };
-
-        let tokens = vec![num("1"), ident("e"), sym(Symbol::Minus), num("10")];
-        let value = "1e-10";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e10f32
-    #[test]
-    fn test_exponent_with_suffix() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Exponent {
-                    exponent, suffix, ..
-                } => {
-                    assert_eq!(exponent, "10");
-                    assert_eq!(suffix.as_deref(), Some("f32"));
-                }
-                _ => panic!("expected exponent with suffix"),
-            }
-        };
-        let tokens = vec![num("1"), ident("e10f32")];
-        let value = "1e10f32";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1.
-    #[test]
-    fn test_float_no_fraction() {
-        let check = |stream: TokenStream| {
-            let literal = get_float_literal(&stream);
-            match literal {
-                FloatLiteral::Float { value, .. } => {
-                    assert_eq!(value, "1.");
-                }
-                _ => panic!("expected float"),
-            }
-        };
-
-        let tokens = vec![num("1"), sym(Symbol::Dot)];
-        let value = "1.";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1E10
-    #[test]
-    fn test_exponent_uppercase() {
-        let check = |stream: TokenStream| match get_float_literal(&stream) {
-            FloatLiteral::Exponent { exponent, .. } => {
-                assert_eq!(exponent, "10");
-            }
-            _ => panic!("expected exponent"),
-        };
-
-        let tokens = vec![num("1"), ident("E10")];
-        let value = "1E10";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e+10
-    #[test]
-    fn test_exponent_plus() {
-        let check = |stream: TokenStream| match get_float_literal(&stream) {
-            FloatLiteral::Exponent {
-                is_plus_exponent,
-                exponent,
-                ..
-            } => {
-                assert!(is_plus_exponent);
-                assert_eq!(exponent, "10");
-            }
-            _ => panic!("expected exponent"),
-        };
-
-        let tokens = vec![num("1"), ident("e"), sym(Symbol::Plus), num("10")];
-        let value = "1e+10";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e10f64
-    #[test]
-    fn test_exponent_split_suffix() {
-        let check = |stream: TokenStream| match get_float_literal(&stream) {
-            FloatLiteral::Exponent {
-                exponent, suffix, ..
-            } => {
-                assert_eq!(exponent, "10");
-                assert_eq!(suffix.as_deref(), Some("f64"));
-            }
-            _ => panic!("expected exponent"),
-        };
-
-        let tokens = vec![num("1"), ident("e10f64")];
-        let value = "1e10f64";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 以下少数(異常)
-
-    // .5
-    // .と5に分解されていればOK
-    #[test]
-    fn test_float_invalid_prefix() {
-        let check = |mut stream: TokenStream| {
-            assert_eq!(stream.get_operator(), Some(&MusubuOperator::Dot));
-            stream.next();
-            assert_eq!(
-                stream.get_literal(),
-                Some(&MusubuLiteral::Integer {
-                    value: "5".to_string(),
-                    suffix: None,
-                })
-            );
-        };
-
-        let tokens = vec![sym(Symbol::Dot), num("5")];
-        let value = ".5";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 1e
-    #[test]
-    fn test_error_exponent_no_value() {
-        let tokens = vec![num("1"), ident("e")];
-        check_tokenize_err(tokens, TokenStreamParseError::InvalidFloatExponent);
-    }
-
-    // 1e.
-    #[test]
-    fn test_error_exponent_invalid_symbol() {
-        let tokens = vec![num("1"), ident("e"), sym(Symbol::Dot)];
-        check_tokenize_err(tokens, TokenStreamParseError::InvalidFloatExponent);
-    }
-
-    // e+の後に数字がなく終了している
-    // 1e+
-    #[test]
-    fn test_error_exponent_sign_only() {
-        let tokens = vec![num("1"), ident("e"), sym(Symbol::Plus)];
-        check_tokenize_err(tokens, TokenStreamParseError::InvalidFloatExponent);
-    }
-
-    // e-の後に数値ではなく.が来ている
-    // 1e-.
-    #[test]
-    fn test_error_exponent_minus_invalid() {
-        let tokens = vec![num("1"), ident("e"), sym(Symbol::Minus), sym(Symbol::Dot)];
-        check_tokenize_err(tokens, TokenStreamParseError::InvalidNumber);
-    }
-
-    // 1.の後に数値ではなく.が来ている
-    // 1..
-    #[test]
-    fn test_error_float_invalid_fraction() {
-        let tokens = vec![num("1"), sym(Symbol::Dot), sym(Symbol::Dot)];
-        check_tokenize_err(tokens, TokenStreamParseError::InvalidNumber);
-    }
-
-    // 以下Identifier
-
-    // abc
-    #[test]
-    fn test_identifier_alpha() {
-        let check = |stream: TokenStream| {
-            assert_eq!(stream.get_identifier(), Some("abc"));
-        };
-
-        let tokens = vec![ident("abc")];
-        let value = "abc";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // abc123
-    #[test]
-    fn test_identifier_alnum() {
-        let check = |stream: TokenStream| {
-            assert_eq!(stream.get_identifier(), Some("abc123"));
-        };
-
-        let tokens = vec![ident("abc123")];
-        let value = "abc123";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // a_b_c
-    #[test]
-    fn test_identifier_underscore() {
-        let check = |stream: TokenStream| {
-            assert_eq!(stream.get_identifier(), Some("a_b_c"));
-        };
-
-        let tokens = vec![
-            ident("a"),
-            sym(Symbol::Underscore),
-            ident("b"),
-            sym(Symbol::Underscore),
-            ident("c"),
-        ];
-        let value = "a_b_c";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // 以下演算子(正常)
-
-    // >>=
-    #[test]
-    fn test_operator_trinary_shift_assign() {
-        let check = |stream: TokenStream| {
-            assert_eq!(
-                stream.get_assign_operator(),
-                Some(&AssignOperator::RightShiftAssign)
-            );
-        };
-
-        let tokens = vec![
-            sym(Symbol::GreaterThan),
-            sym(Symbol::GreaterThan),
-            sym(Symbol::Equal),
-        ];
-        let value = ">>=";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // ==
-    #[test]
-    fn test_operator_binary_equal() {
-        let check = |stream: TokenStream| {
-            assert_eq!(
-                stream.get_comparison_operator(),
-                Some(&ComparisonOperator::Equal)
-            );
-        };
-
-        let tokens = vec![sym(Symbol::Equal), sym(Symbol::Equal)];
-        let value = "==";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // +
-    #[test]
-    fn test_operator_unary_plus() {
-        let check = |stream: TokenStream| {
-            assert_eq!(
-                stream.get_binary_operator(),
-                Some(&BinaryOperator::Addition)
-            );
-        };
-
-        let tokens = vec![sym(Symbol::Plus)];
-        let value = "+";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // .+
-    #[test]
-    fn test_error_invalid_operator_sequence() {
-        let check = |mut stream: TokenStream| {
-            assert_eq!(stream.get_operator(), Some(&MusubuOperator::Dot));
-            stream.next();
-            assert_eq!(
-                stream.get_binary_operator(),
-                Some(&BinaryOperator::Addition)
-            );
-        };
-
-        let tokens = vec![sym(Symbol::Dot), sym(Symbol::Plus)];
-        let value = ".+";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // @@@
-    #[test]
-    fn test_error_invalid_trinary_operator() {
-        let check = |mut stream: TokenStream| {
-            assert_eq!(stream.get_operator(), Some(&MusubuOperator::At));
-            stream.next();
-            assert_eq!(stream.get_operator(), Some(&MusubuOperator::At));
-            stream.next();
-            assert_eq!(stream.get_operator(), Some(&MusubuOperator::At));
-        };
-
-        let tokens = vec![sym(Symbol::At), sym(Symbol::At), sym(Symbol::At)];
-        let value = "@@@";
-        check_vec(value, &tokens);
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
-
-    // "  1  "
-    #[test]
-    fn test_whitespace_ignored() {
-        let check = |stream: TokenStream| match stream.get_literal().unwrap() {
-            MusubuLiteral::Integer { value, .. } => {
-                assert_eq!(value, "1");
-            }
-            _ => panic!(),
-        };
-
-        let tokens = vec![num("1")];
-        let value = "  1  ";
-        check_vec("1", &tokens); // lexerは空白を除去するため
-        check(tokenize_from_vec(tokens));
-        check(tokenize_from_str(value));
-    }
+#[test]
+fn whitespace_is_excluded_from_the_literal_span() {
+    let raw = musubu_lexer::tokenize("  1  ").unwrap();
+    let mut tokens = tokenize_located(&raw).unwrap();
+    assert_eq!(tokens.get().unwrap().position, 2);
+    assert_eq!(tokens.token_end(0), 3);
+    assert_eq!(
+        tokens.get_literal(),
+        Some(&MusubuLiteral::Integer {
+            value: "1".into(),
+            suffix: None
+        })
+    );
+    tokens.next();
+    assert!(tokens.get().is_none());
 }

@@ -1,6 +1,12 @@
 use super::*;
+use alloc::format;
 use alloc::vec;
 use musubu_driver::compile;
+
+mod buffer_and_id;
+mod failure_contracts;
+mod matrix_properties;
+mod performance;
 
 #[derive(Debug)]
 struct Owned(*mut MusubuValueHandle);
@@ -178,22 +184,32 @@ fn every_numeric_vector_type_roundtrips() {
         ("f64", MusubuValue::F64),
     ] {
         let mut engine = engine(&format!("fn f(v: vec2{ty}) -> vec2{ty} {{ v }}"));
-        let input = MusubuValue {
-            kind,
-            signed_value: -7,
-            unsigned_value: 9,
-            float_value: 1.25,
-        };
-        let value = vector(&mut engine, &[input, input]);
+        let input = [
+            MusubuValue {
+                kind,
+                signed_value: -7,
+                unsigned_value: 9,
+                float_value: 1.25,
+            },
+            MusubuValue {
+                kind,
+                signed_value: 6,
+                unsigned_value: 10,
+                float_value: -2.5,
+            },
+        ];
+        let value = vector(&mut engine, &input);
         let output = call(&mut engine, "f", &[&value]).unwrap();
-        for component in read_vector(&mut engine, &output) {
-            assert_eq!(component.kind, kind);
+        let actual = read_vector(&mut engine, &output);
+        assert_eq!(actual.len(), input.len(), "{ty}");
+        for (component, expected) in actual.iter().zip(input) {
+            assert_eq!(component.kind, kind, "{ty}");
             if ty.starts_with('i') {
-                assert_eq!(component.signed_value, -7);
+                assert_eq!(component.signed_value, expected.signed_value, "{ty}");
             } else if ty.starts_with('u') {
-                assert_eq!(component.unsigned_value, 9);
+                assert_eq!(component.unsigned_value, expected.unsigned_value, "{ty}");
             } else {
-                assert_eq!(component.float_value, 1.25);
+                assert_eq!(component.float_value, expected.float_value, "{ty}");
             }
         }
     }
@@ -492,7 +508,7 @@ fn vm_error_and_success_clear_diagnostics() {
     assert!(
         call(&mut engine, "f", &[&v, &zero])
             .unwrap_err()
-            .contains("InvalidOperand")
+            .contains("DivisionByZero")
     );
     assert_eq!(unsafe { value_get_kind(v.0) }, MusubuValue::VECTOR);
     assert!(!engine.runtime_error().is_empty());

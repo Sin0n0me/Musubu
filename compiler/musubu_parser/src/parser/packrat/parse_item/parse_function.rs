@@ -3,7 +3,7 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{rc::Rc, string::ToString, vec, vec::Vec};
+use alloc::{rc::Rc, string::ToString, vec::Vec};
 use musubu_ast::{ASTNode, FunctionParam, Item, Pattern, Visibility};
 use musubu_span::Spanned;
 
@@ -44,11 +44,11 @@ impl PackratAndPrattParser {
         let params = self
             .option(Self::parse_function_parameters)
             .and_then(|memo| memo.get_node())
-            .and_then(|node| {
+            .map(|node| {
                 let ASTNode::FunctionParameters(params) = node.as_ref().clone() else {
                     unreachable!();
                 };
-                Some(params)
+                params
             })
             .unwrap_or_default();
 
@@ -62,11 +62,11 @@ impl PackratAndPrattParser {
         let return_type = self
             .option(Self::parse_function_return_type)
             .and_then(|memo| memo.get_node())
-            .and_then(|node| {
+            .map(|node| {
                 let ASTNode::Type(return_type) = node.as_ref().clone() else {
                     unreachable!();
                 };
-                Some(return_type)
+                return_type
             });
 
         // ( BlockExpression | `;` )
@@ -155,7 +155,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        let Ok(result) = self.or(vec![Self::parse_function_param_pattern, Self::parse_type]) else {
+        let Ok(result) = self.or([Self::parse_function_param_pattern, Self::parse_type]) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let Some(node) = result.get_node() else {
@@ -168,7 +168,7 @@ impl PackratAndPrattParser {
                 node: FunctionParam {
                     pattern: Spanned {
                         node: Pattern::None,
-                        span: span.clone(),
+                        span,
                     },
                     param_type,
                 },
@@ -207,7 +207,7 @@ impl PackratAndPrattParser {
 
         //TODO
         // (Type | `...`)
-        let Ok(result) = self.or(vec![Self::parse_type]) else {
+        let Ok(result) = self.or([Self::parse_type]) else {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let Some(node) = result.get_node().as_deref().cloned() else {

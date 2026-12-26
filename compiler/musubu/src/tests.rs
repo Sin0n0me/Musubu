@@ -2,23 +2,91 @@ use alloc::vec;
 use musubu_driver::{compile, compile_with_filename};
 use musubu_engine::MusubuEngine;
 use musubu_primitive::{Integer, Value};
+use musubu_vm::errors::VMError;
+
+macro_rules! execution_tests {
+    ($($name:ident: $source:literal => $expected:expr;)*) => {
+        $(#[test]
+        fn $name() {
+            assert_result($source, $expected);
+        })*
+    };
+}
+
+fn assert_diagnostic(filename: &str, source: &str, message: &str) {
+    let mut engine = MusubuEngine::new();
+    assert!(
+        !compile_with_filename(&mut engine, filename, source),
+        "accepted invalid source: {source}"
+    );
+    let error = engine.compile_error();
+    assert!(error.starts_with("error: "), "{error}");
+    assert!(error.contains(message), "expected {message:?}, got {error}");
+    assert!(
+        error.contains(&alloc::format!("--> {filename}:1:")),
+        "{error}"
+    );
+    assert!(error.contains(source), "{error}");
+    assert!(error.contains('^'), "{error}");
+}
+
+macro_rules! diagnostic_tests {
+    ($($name:ident: $source:literal => $message:literal;)*) => {
+        $(#[test]
+        fn $name() {
+            assert_diagnostic("tests/invalid.msb", $source, $message);
+        })*
+    };
+}
+
+mod definite_assignment;
 mod diagnostic_regressions;
 mod language_interactions;
 mod matrix_arithmetic;
 
+fn execution_error(source: &str) -> VMError {
+    let mut engine = MusubuEngine::new();
+    assert!(compile(&mut engine, source), "{}", engine.compile_error());
+    engine.run_function(0, vec![]).expect_err(source)
+}
+
 #[test]
-fn vec_integer_arithmetic_errors() {
-    for expression in [
-        "vec1i8(127i8) + vec1i8(1i8)",
-        "vec1u8(0u8) - vec1u8(1u8)",
-        "vec1i32(2147483647) * 2",
-        "vec1i32(7) / 0",
-        "vec1i32(-2147483648) / -1",
+fn integer_division_by_zero() {
+    for source in [
+        "fn main() -> i32 { 1 / 0 }",
+        "fn main() { vec1i32(7) / 0; }",
+        "fn main() { mat1x1i32(vec1i32(7)) / 0; }",
     ] {
-        let mut engine = MusubuEngine::new();
-        let source = alloc::format!("fn main() {{ {expression}; }}");
-        assert!(compile(&mut engine, &source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{expression}");
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::DivisionByZero),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn integer_arithmetic_overflow() {
+    for source in [
+        "fn main() -> i32 { 2147483647 + 1 }",
+        "fn main() -> i32 { -2147483648 - 1 }",
+        "fn main() -> i32 { 2147483647 * 2 }",
+        "fn main() -> i32 { -2147483648 / -1 }",
+        "fn main() { vec1i8(127i8) + vec1i8(1i8); }",
+        "fn main() { vec1u8(0u8) - vec1u8(1u8); }",
+        "fn main() { vec1i32(2147483647) * 2; }",
+        "fn main() { vec1i32(-2147483648) / -1; }",
+        "fn main() { mat1x1i8(vec1i8(127i8)) + mat1x1i8(vec1i8(1i8)); }",
+        "fn main() { mat1x1u8(vec1u8(0u8)) - mat1x1u8(vec1u8(1u8)); }",
+        "fn main() { mat1x1i8(vec1i8(100i8)) * mat1x1i8(vec1i8(2i8)); }",
+        "fn main() { mat2x1i8(vec1i8(100i8), vec1i8(100i8)) * mat1x2i8(vec2i8(1i8,1i8)); }",
+        "fn main() { mat1x1i32(vec1i32(-2147483648)) / -1; }",
+    ] {
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::ArithmeticOverflow),
+            "{source}: {error:?}"
+        );
     }
 }
 
@@ -31,26 +99,11 @@ fn mat_runtime_bounds_errors() {
         "fn main() { let mut m = mat1x1i32(vec1i32(1)); let i = 1; m[i][0] += 7; }",
         "fn main() { let m = mat1x1i32(vec1i32(1)); let i = 18446744073709551615u64; m[i]; }",
     ] {
-        let mut engine = MusubuEngine::new();
-        assert!(compile(&mut engine, source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{source}");
-    }
-}
-
-#[test]
-fn mat_integer_arithmetic_errors() {
-    for expression in [
-        "mat1x1i8(vec1i8(127i8)) + mat1x1i8(vec1i8(1i8))",
-        "mat1x1u8(vec1u8(0u8)) - mat1x1u8(vec1u8(1u8))",
-        "mat1x1i8(vec1i8(100i8)) * mat1x1i8(vec1i8(2i8))",
-        "mat2x1i8(vec1i8(100i8), vec1i8(100i8)) * mat1x2i8(vec2i8(1i8,1i8))",
-        "mat1x1i32(vec1i32(7)) / 0",
-        "mat1x1i32(vec1i32(-2147483648)) / -1",
-    ] {
-        let mut engine = MusubuEngine::new();
-        let source = alloc::format!("fn main() {{ {expression}; }}");
-        assert!(compile(&mut engine, &source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{expression}");
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::IndexOutOfBounds),
+            "{source}: {error:?}"
+        );
     }
 }
 
@@ -154,15 +207,6 @@ fn assert_result(source: &str, expected: i32) {
     );
 }
 
-macro_rules! execution_tests {
-    ($($name:ident: $source:literal => $expected:expr;)*) => {
-        $(#[test]
-        fn $name() {
-            assert_result($source, $expected);
-        })*
-    };
-}
-
 execution_tests! {
     mat_constructor: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); m[1][0] * 10 + m[0][2] }" => 43;
     mat_default_float: "fn main() -> i32 { let m: mat2x2f32 = mat2x2(vec2(1.0,2.0), vec2(3.0,4.0)); if m[1][0] == 3.0 { 7 } else { 0 } }" => 7;
@@ -180,9 +224,6 @@ execution_tests! {
     mat_scalar_right: "fn main() -> i32 { let m = mat1x2i32(vec2i32(3,4)) * 2; m[0][0] + m[0][1] }" => 14;
     mat_scalar_left: "fn main() -> i32 { let m = 2 * mat1x2i32(vec2i32(3,4)); m[0][0] + m[0][1] }" => 14;
     mat_scalar_divide: "fn main() -> i32 { let m = mat1x2i32(vec2i32(-7,9)) / 2; m[0][0] * 10 + m[0][1] }" => -26;
-    mat_rectangular_product: "fn main() -> i32 { let a = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let b = mat3x2i32(vec2i32(7,8), vec2i32(9,10), vec2i32(11,12)); let c: mat3x3i32 = a * b; c[0][0] + c[1][1] + c[2][2] }" => 212;
-    mat_vector_product: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let v: vec3i32 = m * vec2i32(2,3); v.x + v.y + v.z }" => 57;
-    mat_left_vector_product: "fn main() -> i32 { let m = mat2x3i32(vec3i32(1,2,3), vec3i32(4,5,6)); let v: vec2i32 = vec3i32(2,3,4) * m; v.x + v.y }" => 67;
     mat_compound_matrix: "fn main() -> i32 { let mut m = mat2x2i32(vec2i32(1,2), vec2i32(3,4)); let b = mat2x2i32(vec2i32(2,0), vec2i32(0,3)); m *= b; m[0][1] + m[1][0] }" => 13;
     mat_compound_scalar: "fn main() -> i32 { let mut m = mat1x2i32(vec2i32(1,2)); let b = mat1x2i32(vec2i32(3,4)); m += b; m -= b; m *= 4; m /= 2; m[0][1] }" => 4;
     mat_float64_product: "fn main() -> i32 { let m = mat1x2f64(vec2f64(1.5f64,2.0f64)); let v = m * vec1f64(2.0f64); if v.x == 3.0f64 && v.y == 4.0f64 { 7 } else { 0 } }" => 7;
@@ -361,21 +402,6 @@ execution_tests! {
     function_parameter: "fn main() -> i32 { sum(5) } fn sum(n: i32) -> i32 { let mut s = 0; for i in 0..n { s += i; } s }" => 10;
 }
 
-macro_rules! diagnostic_tests {
-    ($($name:ident: $source:literal => $message:literal;)*) => {
-        $(#[test]
-        fn $name() {
-            let mut engine = MusubuEngine::new();
-            assert!(!compile_with_filename(&mut engine, "tests/invalid.msb", $source));
-            let error = engine.compile_error();
-            assert!(error.contains($message), "{error}");
-            assert!(error.contains("--> tests/invalid.msb:1:"), "{error}");
-            assert!(error.contains($source), "{error}");
-            assert!(error.contains('^'), "{error}");
-        })*
-    };
-}
-
 diagnostic_tests! {
     mat_wrong_column_count: "fn main() { mat2x3(vec3(1.0,2.0,3.0)); }" => "expects 2 columns, found 1";
     mat_wrong_row_count: "fn main() { mat1x3(vec2(1.0,2.0)); }" => "type mismatch";
@@ -549,6 +575,75 @@ fn ffi_null_arguments_are_rejected() {
         ));
         assert!(engine.compile_error().contains("must not be null"));
     }
+}
+
+#[test]
+fn ffi_compile_recovers_after_oversized_inputs_using_exact_byte_ranges() {
+    let mut engine = MusubuEngine::new();
+    let source = b"fn f() -> i32 { 9 }@trailing garbage";
+    let valid_source = b"fn f() -> i32 { 9 }";
+    let filename = "例/関数.musubu";
+    let oversized = isize::MAX as usize + 1;
+    for named in [false, true] {
+        unsafe {
+            assert!(!crate::compile(
+                &mut engine,
+                source.as_ptr().cast(),
+                oversized
+            ));
+            assert!(!engine.compile_error().is_empty());
+            let success = if named {
+                crate::compile_with_filename(
+                    &mut engine,
+                    source.as_ptr().cast(),
+                    valid_source.len(),
+                    filename.as_ptr().cast(),
+                    filename.len(),
+                )
+            } else {
+                crate::compile(&mut engine, source.as_ptr().cast(), valid_source.len())
+            };
+            assert!(success, "{}", engine.compile_error());
+            let mut length = usize::MAX;
+            assert!(crate::get_compile_error(&engine, &mut length).is_null());
+            assert_eq!(length, 0);
+        }
+        let id = engine.get_function_id("musubu::f").unwrap();
+        assert!(matches!(
+            engine.run_function(id, vec![]),
+            Ok(Some(Value::Integer(Integer::Int32(9))))
+        ));
+    }
+}
+
+#[test]
+fn ffi_oversized_compile_inputs_preserve_program() {
+    let mut engine = MusubuEngine::new();
+    assert!(compile(&mut engine, "fn f() -> i32 { 7 }"));
+    let token = engine.get_function_token("musubu::f").unwrap();
+    let bytes = b"x";
+    for length in [isize::MAX as usize + 1, usize::MAX] {
+        // Oversized lengths are rejected without reading the supplied live pointer.
+        unsafe {
+            assert!(!crate::compile(&mut engine, bytes.as_ptr().cast(), length));
+            assert!(engine.compile_error().contains("length is too large"));
+            for (code_length, filename_length) in [(length, 1), (1, length)] {
+                assert!(!crate::compile_with_filename(
+                    &mut engine,
+                    bytes.as_ptr().cast(),
+                    code_length,
+                    bytes.as_ptr().cast(),
+                    filename_length,
+                ));
+                assert!(engine.compile_error().contains("length is too large"));
+                assert_eq!(engine.token_function(token), Some(token.function));
+            }
+        }
+    }
+    assert!(matches!(
+        engine.run_function(token.function, vec![]),
+        Ok(Some(Value::Integer(Integer::Int32(7))))
+    ));
 }
 
 #[test]

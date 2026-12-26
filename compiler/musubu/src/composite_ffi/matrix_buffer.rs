@@ -1,5 +1,8 @@
 use super::*;
 
+// Keep common graphics matrices up to 4x4 on the stack during validation.
+const INLINE_COMPONENTS: usize = 4 * 4;
+
 fn dimensions<T>(columns: usize, rows: usize) -> Result<usize, String> {
     if columns == 0 || rows == 0 || u32::try_from(columns).is_err() || u32::try_from(rows).is_err()
     {
@@ -71,26 +74,38 @@ macro_rules! matrix_buffer_api {
                     if data.is_null() {
                         return Err(String::from("matrix output buffer must not be null"));
                     }
-                    let value = handle(value)?;
-                    if value.kind() != MusubuValue::MATRIX || value.len() != columns {
+                    let HostValue::Plain(Value::Matrix(value)) = handle(value)? else {
+                        return Err(String::from("value is not a matrix"));
+                    };
+                    if value.column_count() != columns {
                         return Err(String::from("matrix column count or value kind mismatch"));
                     }
-                    let mut elements = Vec::with_capacity(count);
-                    for column in 0..columns {
-                        let column = value.element(column)?;
-                        if column.len() != rows {
+                    // Check the actual shape before reserving storage for caller-supplied sizes.
+                    if value.column_len(0) != Some(rows) {
+                        return Err(String::from("matrix row count mismatch"));
+                    }
+                    let mut inline = [0.0 as $scalar; INLINE_COMPONENTS];
+                    let mut heap;
+                    let elements = if count <= INLINE_COMPONENTS {
+                        &mut inline[..count]
+                    } else {
+                        heap = alloc::vec![0.0 as $scalar; count];
+                        heap.as_mut_slice()
+                    };
+                    // Stage in column-major order so failures never modify the caller's buffer.
+                    for (column, destination) in elements.chunks_exact_mut(rows).enumerate() {
+                        if column != 0 && value.column_len(column) != Some(rows) {
                             return Err(String::from("matrix row count mismatch"));
                         }
-                        for row in 0..rows {
-                            let HostValue::Plain(component) = column.element(row)? else {
-                                return Err(String::from("invalid matrix component"));
-                            };
+                        for (row, output) in destination.iter_mut().enumerate() {
+                            let component = value
+                                .component(column, row)
+                                .ok_or_else(|| String::from("invalid matrix component"))?;
                             let component = MusubuValue::from_value(component)?;
                             if component.kind != MusubuValue::$kind {
                                 return Err(String::from("matrix scalar type mismatch"));
                             }
-                            // Column-major offset = column index * rows + row index.
-                            elements.push(component.float_value as $scalar);
+                            *output = component.float_value as $scalar;
                         }
                     }
                     ptr::copy_nonoverlapping(elements.as_ptr(), data, count);

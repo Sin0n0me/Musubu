@@ -2,19 +2,21 @@
 
 extern crate alloc;
 
-#[cfg(test)]
-mod tests;
 mod enumeration;
 mod matrix;
+mod numeric;
+#[cfg(test)]
+mod tests;
 mod vector;
 pub use enumeration::{EnumVariant, EnumVariantKind};
 pub use matrix::matrix_result_type;
+pub use numeric::{Float, Integer};
 
 use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::ops::{Add, Div, Mul, Sub};
+use core::ops::Mul;
 use core::str::Chars;
 use nalgebra::{Matrix3, Matrix4, Vector3, Vector4};
 
@@ -269,10 +271,10 @@ impl PrimitiveType {
             return None;
         }
 
-        return Some(Self::Vector {
+        Some(Self::Vector {
             dimension,
             type_kind: Box::new(ty),
-        });
+        })
     }
 
     // 最初は列を表し次に行を表す
@@ -310,11 +312,11 @@ impl PrimitiveType {
             return None;
         }
 
-        return Some(Self::Matrix {
+        Some(Self::Matrix {
             columns,
             rows,
             type_kind: Box::new(ty),
-        });
+        })
     }
 
     fn parse_number(iter: &mut Chars) -> Option<u32> {
@@ -347,60 +349,63 @@ impl PrimitiveType {
     }
 }
 
-impl ToString for PrimitiveType {
-    fn to_string(&self) -> String {
-        match self {
-            Self::NamedStruct { name, .. } => name.clone(),
-            Self::NamedEnum { name, .. } => name.clone(),
-            Self::Unit => "void".to_string(),
-            Self::Boolean => "bool".to_string(),
-            Self::Integer { signed, byte } => {
-                let bit = (*byte as SizeCount) * BYTE_BIT_WIDTH;
-                if *signed {
-                    format!("int_{bit}")
-                } else {
-                    format!("uint_{bit}")
+impl core::fmt::Display for PrimitiveType {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let rendered: String = {
+            match self {
+                Self::NamedStruct { name, .. } => name.clone(),
+                Self::NamedEnum { name, .. } => name.clone(),
+                Self::Unit => "void".to_string(),
+                Self::Boolean => "bool".to_string(),
+                Self::Integer { signed, byte } => {
+                    let bit = (*byte as SizeCount) * BYTE_BIT_WIDTH;
+                    if *signed {
+                        format!("int_{bit}")
+                    } else {
+                        format!("uint_{bit}")
+                    }
                 }
+                Self::Float { byte } => format!("float_{}", (*byte as SizeCount) * BYTE_BIT_WIDTH),
+                Self::Tuple { elements } => format!(
+                    "({}{})",
+                    elements
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    if elements.len() == 1 { "," } else { "" }
+                ),
+                Self::Struct { elements } => elements.iter().map(|elem| elem.to_string()).collect(),
+                Self::Enumeration { variants } => {
+                    variants.iter().map(|variant| variant.to_string()).collect()
+                }
+                Self::Range { type_kind } => format!("Range<{type_kind}>"),
+                Self::Array { type_kind, size } => format!("{type_kind}[{size}]"),
+                Self::Pointer { point } => format!("{point}_ptr"),
+                Self::Function {
+                    return_type,
+                    arguments,
+                } => format!(
+                    "fn({})->{}",
+                    arguments
+                        .iter()
+                        .map(|arg| arg.to_string())
+                        .collect::<Vec<String>>()
+                        .join("_"),
+                    return_type
+                ),
+                Self::Vector {
+                    type_kind,
+                    dimension,
+                } => format!("vec<{type_kind}>{dimension}"),
+                Self::Matrix {
+                    type_kind,
+                    rows,
+                    columns,
+                } => format!("matrix<{type_kind}>{rows}x{columns}"),
             }
-            Self::Float { byte } => format!("float_{}", (*byte as SizeCount) * BYTE_BIT_WIDTH),
-            Self::Tuple { elements } => format!(
-                "({}{})",
-                elements
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                if elements.len() == 1 { "," } else { "" }
-            ),
-            Self::Struct { elements } => elements.iter().map(|elem| elem.to_string()).collect(),
-            Self::Enumeration { variants } => {
-                variants.iter().map(|variant| variant.to_string()).collect()
-            }
-            Self::Range { type_kind } => format!("Range<{}>", type_kind.to_string()),
-            Self::Array { type_kind, size } => format!("{}[{size}]", type_kind.to_string()),
-            Self::Pointer { point } => format!("{}_ptr", point.to_string()),
-            Self::Function {
-                return_type,
-                arguments,
-            } => format!(
-                "fn({})->{}",
-                arguments
-                    .iter()
-                    .map(|arg| arg.to_string())
-                    .collect::<Vec<String>>()
-                    .join("_"),
-                return_type.to_string()
-            ),
-            Self::Vector {
-                type_kind,
-                dimension,
-            } => format!("vec<{}>{dimension}", type_kind.to_string()),
-            Self::Matrix {
-                type_kind,
-                rows,
-                columns,
-            } => format!("matrix<{}>{rows}x{columns}", type_kind.to_string()),
-        }
+        };
+        f.write_str(&rendered)
     }
 }
 
@@ -497,7 +502,7 @@ impl Mul for Matrix {
     }
 }
 
-impl<'a, 'b> Mul<&'b Matrix> for &'a Matrix {
+impl<'b> Mul<&'b Matrix> for &Matrix {
     type Output = Matrix;
 
     fn mul(self, rhs: &'b Matrix) -> Self::Output {
@@ -505,385 +510,6 @@ impl<'a, 'b> Mul<&'b Matrix> for &'a Matrix {
             (Matrix::Matrix3(a), Matrix::Matrix3(b)) => Matrix::Matrix3(*a * *b),
             (Matrix::Matrix4(a), Matrix::Matrix4(b)) => Matrix::Matrix4(*a * *b),
             _ => panic!(),
-        }
-    }
-}
-
-const TYPE_MISMATCH: &str = "Type mismatch in Integer operation";
-const DIV_BY_ZERO: &str = "Division by zero";
-
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
-pub enum Integer {
-    Int8(i8),
-    Int16(i16),
-    Int32(i32),
-    Int64(i64),
-    Uint8(u8),
-    Uint16(u16),
-    Uint32(u32),
-    Uint64(u64),
-}
-
-impl Integer {
-    pub fn checked_successor(&self) -> Option<Self> {
-        // Successor = current + 1; checked addition prevents wraparound at the type maximum.
-        match self {
-            Self::Int8(value) => value.checked_add(1).map(Self::Int8),
-            Self::Int16(value) => value.checked_add(1).map(Self::Int16),
-            Self::Int32(value) => value.checked_add(1).map(Self::Int32),
-            Self::Int64(value) => value.checked_add(1).map(Self::Int64),
-            Self::Uint8(value) => value.checked_add(1).map(Self::Uint8),
-            Self::Uint16(value) => value.checked_add(1).map(Self::Uint16),
-            Self::Uint32(value) => value.checked_add(1).map(Self::Uint32),
-            Self::Uint64(value) => value.checked_add(1).map(Self::Uint64),
-        }
-    }
-
-    pub fn new(value: &str, type_kind: &PrimitiveType) -> Option<Self> {
-        let PrimitiveType::Integer { signed, byte } = type_kind else {
-            return None;
-        };
-        let value = match (*signed, *byte) {
-            (true, 1) => Self::Int8(value.parse().ok()?),
-            (true, 2) => Self::Int16(value.parse().ok()?),
-            (true, 4) => Self::Int32(value.parse().ok()?),
-            (true, 8) => Self::Int64(value.parse().ok()?),
-            (false, 1) => Self::Uint8(value.parse().ok()?),
-            (false, 2) => Self::Uint16(value.parse().ok()?),
-            (false, 4) => Self::Uint32(value.parse().ok()?),
-            (false, 8) => Self::Uint64(value.parse().ok()?),
-            _ => return None,
-        };
-        Some(value)
-    }
-
-    pub fn is_zero(&self) -> bool {
-        match self {
-            Self::Int8(v) => *v == 0,
-            Self::Int16(v) => *v == 0,
-            Self::Int32(v) => *v == 0,
-            Self::Int64(v) => *v == 0,
-            Self::Uint8(v) => *v == 0,
-            Self::Uint16(v) => *v == 0,
-            Self::Uint32(v) => *v == 0,
-            Self::Uint64(v) => *v == 0,
-        }
-    }
-}
-
-impl ToPrimitiveType for Integer {
-    fn to_type(&self) -> PrimitiveType {
-        match self {
-            Self::Int8(_) => PrimitiveType::Integer {
-                signed: true,
-                byte: 1,
-            },
-            Self::Int16(_) => PrimitiveType::Integer {
-                signed: true,
-                byte: 2,
-            },
-            Self::Int32(_) => PrimitiveType::Integer {
-                signed: true,
-                byte: 4,
-            },
-            Self::Int64(_) => PrimitiveType::Integer {
-                signed: true,
-                byte: 8,
-            },
-            Self::Uint8(_) => PrimitiveType::Integer {
-                signed: false,
-                byte: 1,
-            },
-            Self::Uint16(_) => PrimitiveType::Integer {
-                signed: false,
-                byte: 2,
-            },
-            Self::Uint32(_) => PrimitiveType::Integer {
-                signed: false,
-                byte: 4,
-            },
-            Self::Uint64(_) => PrimitiveType::Integer {
-                signed: false,
-                byte: 8,
-            },
-        }
-    }
-}
-
-impl Add for Integer {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self::Output {
-        match (self, rhs) {
-            (Self::Int8(a), Self::Int8(b)) => Self::Int8(a + b),
-            (Self::Int16(a), Self::Int16(b)) => Self::Int16(a + b),
-            (Self::Int32(a), Self::Int32(b)) => Self::Int32(a + b),
-            (Self::Int64(a), Self::Int64(b)) => Self::Int64(a + b),
-            (Self::Uint8(a), Self::Uint8(b)) => Self::Uint8(a + b),
-            (Self::Uint16(a), Self::Uint16(b)) => Self::Uint16(a + b),
-            (Self::Uint32(a), Self::Uint32(b)) => Self::Uint32(a + b),
-            (Self::Uint64(a), Self::Uint64(b)) => Self::Uint64(a + b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-impl Sub for Integer {
-    type Output = Self;
-
-    fn sub(self, rhs: Self) -> Self::Output {
-        match (self, rhs) {
-            (Self::Int8(a), Self::Int8(b)) => Self::Int8(a - b),
-            (Self::Int16(a), Self::Int16(b)) => Self::Int16(a - b),
-            (Self::Int32(a), Self::Int32(b)) => Self::Int32(a - b),
-            (Self::Int64(a), Self::Int64(b)) => Self::Int64(a - b),
-            (Self::Uint8(a), Self::Uint8(b)) => Self::Uint8(a - b),
-            (Self::Uint16(a), Self::Uint16(b)) => Self::Uint16(a - b),
-            (Self::Uint32(a), Self::Uint32(b)) => Self::Uint32(a - b),
-            (Self::Uint64(a), Self::Uint64(b)) => Self::Uint64(a - b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl Mul for Integer {
-    type Output = Self;
-
-    fn mul(self, rhs: Self) -> Self::Output {
-        match (self, rhs) {
-            (Self::Int8(a), Self::Int8(b)) => Self::Int8(a * b),
-            (Self::Int16(a), Self::Int16(b)) => Self::Int16(a * b),
-            (Self::Int32(a), Self::Int32(b)) => Self::Int32(a * b),
-            (Self::Int64(a), Self::Int64(b)) => Self::Int64(a * b),
-            (Self::Uint8(a), Self::Uint8(b)) => Self::Uint8(a * b),
-            (Self::Uint16(a), Self::Uint16(b)) => Self::Uint16(a * b),
-            (Self::Uint32(a), Self::Uint32(b)) => Self::Uint32(a * b),
-            (Self::Uint64(a), Self::Uint64(b)) => Self::Uint64(a * b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl Div for Integer {
-    type Output = Self;
-
-    fn div(self, rhs: Self) -> Self::Output {
-        if rhs.clone().is_zero() {
-            panic!("{}", DIV_BY_ZERO);
-        }
-
-        match (self, rhs) {
-            (Self::Int8(a), Self::Int8(b)) => Self::Int8(a / b),
-            (Self::Int16(a), Self::Int16(b)) => Self::Int16(a / b),
-            (Self::Int32(a), Self::Int32(b)) => Self::Int32(a / b),
-            (Self::Int64(a), Self::Int64(b)) => Self::Int64(a / b),
-            (Self::Uint8(a), Self::Uint8(b)) => Self::Uint8(a / b),
-            (Self::Uint16(a), Self::Uint16(b)) => Self::Uint16(a / b),
-            (Self::Uint32(a), Self::Uint32(b)) => Self::Uint32(a / b),
-            (Self::Uint64(a), Self::Uint64(b)) => Self::Uint64(a / b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl<'a, 'b> Add<&'b Integer> for &'a Integer {
-    type Output = Integer;
-
-    fn add(self, rhs: &'b Integer) -> Self::Output {
-        match (self, rhs) {
-            (Integer::Int8(a), Integer::Int8(b)) => Integer::Int8(*a + *b),
-            (Integer::Int16(a), Integer::Int16(b)) => Integer::Int16(*a + *b),
-            (Integer::Int32(a), Integer::Int32(b)) => Integer::Int32(*a + *b),
-            (Integer::Int64(a), Integer::Int64(b)) => Integer::Int64(*a + *b),
-            (Integer::Uint8(a), Integer::Uint8(b)) => Integer::Uint8(*a + *b),
-            (Integer::Uint16(a), Integer::Uint16(b)) => Integer::Uint16(*a + *b),
-            (Integer::Uint32(a), Integer::Uint32(b)) => Integer::Uint32(*a + *b),
-            (Integer::Uint64(a), Integer::Uint64(b)) => Integer::Uint64(*a + *b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl<'a, 'b> Sub<&'b Integer> for &'a Integer {
-    type Output = Integer;
-
-    fn sub(self, rhs: &'b Integer) -> Self::Output {
-        match (self, rhs) {
-            (Integer::Int8(a), Integer::Int8(b)) => Integer::Int8(*a - *b),
-            (Integer::Int16(a), Integer::Int16(b)) => Integer::Int16(*a - *b),
-            (Integer::Int32(a), Integer::Int32(b)) => Integer::Int32(*a - *b),
-            (Integer::Int64(a), Integer::Int64(b)) => Integer::Int64(*a - *b),
-            (Integer::Uint8(a), Integer::Uint8(b)) => Integer::Uint8(*a - *b),
-            (Integer::Uint16(a), Integer::Uint16(b)) => Integer::Uint16(*a - *b),
-            (Integer::Uint32(a), Integer::Uint32(b)) => Integer::Uint32(*a - *b),
-            (Integer::Uint64(a), Integer::Uint64(b)) => Integer::Uint64(*a - *b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl<'a, 'b> Mul<&'b Integer> for &'a Integer {
-    type Output = Integer;
-
-    fn mul(self, rhs: &'b Integer) -> Self::Output {
-        match (self, rhs) {
-            (Integer::Int8(a), Integer::Int8(b)) => Integer::Int8(*a * *b),
-            (Integer::Int16(a), Integer::Int16(b)) => Integer::Int16(*a * *b),
-            (Integer::Int32(a), Integer::Int32(b)) => Integer::Int32(*a * *b),
-            (Integer::Int64(a), Integer::Int64(b)) => Integer::Int64(*a * *b),
-            (Integer::Uint8(a), Integer::Uint8(b)) => Integer::Uint8(*a * *b),
-            (Integer::Uint16(a), Integer::Uint16(b)) => Integer::Uint16(*a * *b),
-            (Integer::Uint32(a), Integer::Uint32(b)) => Integer::Uint32(*a * *b),
-            (Integer::Uint64(a), Integer::Uint64(b)) => Integer::Uint64(*a * *b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-impl<'a, 'b> Div<&'b Integer> for &'a Integer {
-    type Output = Integer;
-
-    fn div(self, rhs: &'b Integer) -> Self::Output {
-        if rhs.is_zero() {
-            panic!("{}", DIV_BY_ZERO);
-        }
-
-        match (self, rhs) {
-            (Integer::Int8(a), Integer::Int8(b)) => Integer::Int8(*a / *b),
-            (Integer::Int16(a), Integer::Int16(b)) => Integer::Int16(*a / *b),
-            (Integer::Int32(a), Integer::Int32(b)) => Integer::Int32(*a / *b),
-            (Integer::Int64(a), Integer::Int64(b)) => Integer::Int64(*a / *b),
-            (Integer::Uint8(a), Integer::Uint8(b)) => Integer::Uint8(*a / *b),
-            (Integer::Uint16(a), Integer::Uint16(b)) => Integer::Uint16(*a / *b),
-            (Integer::Uint32(a), Integer::Uint32(b)) => Integer::Uint32(*a / *b),
-            (Integer::Uint64(a), Integer::Uint64(b)) => Integer::Uint64(*a / *b),
-            _ => panic!("{}", TYPE_MISMATCH),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, PartialOrd)]
-pub enum Float {
-    Float32(f32),
-    Float64(f64),
-}
-
-impl Float {
-    pub fn new(value: &str, type_kind: &PrimitiveType) -> Option<Self> {
-        let PrimitiveType::Float { byte } = type_kind else {
-            return None;
-        };
-        let value = match *byte {
-            4 => Self::Float32(value.parse().ok()?),
-            8 => Self::Float64(value.parse().ok()?),
-            _ => return None,
-        };
-        Some(value)
-    }
-}
-
-impl ToPrimitiveType for Float {
-    fn to_type(&self) -> PrimitiveType {
-        match self {
-            Self::Float32(_) => PrimitiveType::Float { byte: 4 },
-            Self::Float64(_) => PrimitiveType::Float { byte: 8 },
-        }
-    }
-}
-
-const TYPE_MISMATCH_FLOAT: &str = "Type mismatch in Float operation";
-
-impl Add for Float {
-    type Output = Self;
-
-    fn add(self, rhs: Self) -> Self {
-        match (self, rhs) {
-            (Self::Float32(a), Self::Float32(b)) => Self::Float32(a + b),
-            (Self::Float64(a), Self::Float64(b)) => Self::Float64(a + b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl Sub for Float {
-    type Output = Self;
-
-    fn sub(self, rhs: Self) -> Self {
-        match (self, rhs) {
-            (Self::Float32(a), Self::Float32(b)) => Self::Float32(a - b),
-            (Self::Float64(a), Self::Float64(b)) => Self::Float64(a - b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl Mul for Float {
-    type Output = Self;
-
-    fn mul(self, rhs: Self) -> Self {
-        match (self, rhs) {
-            (Self::Float32(a), Self::Float32(b)) => Self::Float32(a * b),
-            (Self::Float64(a), Self::Float64(b)) => Self::Float64(a * b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl Div for Float {
-    type Output = Self;
-
-    fn div(self, rhs: Self) -> Self {
-        match (self, rhs) {
-            (Self::Float32(a), Self::Float32(b)) => Self::Float32(a / b),
-            (Self::Float64(a), Self::Float64(b)) => Self::Float64(a / b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl<'a, 'b> Add<&'b Float> for &'a Float {
-    type Output = Float;
-
-    fn add(self, rhs: &'b Float) -> Self::Output {
-        match (self, rhs) {
-            (Float::Float32(a), Float::Float32(b)) => Float::Float32(*a + *b),
-            (Float::Float64(a), Float::Float64(b)) => Float::Float64(*a + *b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl<'a, 'b> Sub<&'b Float> for &'a Float {
-    type Output = Float;
-
-    fn sub(self, rhs: &'b Float) -> Self::Output {
-        match (self, rhs) {
-            (Float::Float32(a), Float::Float32(b)) => Float::Float32(*a - *b),
-            (Float::Float64(a), Float::Float64(b)) => Float::Float64(*a - *b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl<'a, 'b> Mul<&'b Float> for &'a Float {
-    type Output = Float;
-
-    fn mul(self, rhs: &'b Float) -> Self::Output {
-        match (self, rhs) {
-            (Float::Float32(a), Float::Float32(b)) => Float::Float32(*a * *b),
-            (Float::Float64(a), Float::Float64(b)) => Float::Float64(*a * *b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
-        }
-    }
-}
-
-impl<'a, 'b> Div<&'b Float> for &'a Float {
-    type Output = Float;
-
-    fn div(self, rhs: &'b Float) -> Self::Output {
-        match (self, rhs) {
-            (Float::Float32(a), Float::Float32(b)) => Float::Float32(*a / *b),
-            (Float::Float64(a), Float::Float64(b)) => Float::Float64(*a / *b),
-            _ => panic!("{}", TYPE_MISMATCH_FLOAT),
         }
     }
 }

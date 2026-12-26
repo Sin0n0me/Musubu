@@ -3,7 +3,7 @@ use crate::{
     lexer::{musubu_keywords::MusubuKeyword, token::MusubuOperator},
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{boxed::Box, rc::Rc, string::ToString, vec, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::ToString, vec::Vec};
 use musubu_ast::{ASTNode, Literal, Pattern};
 use musubu_primitive::BinaryOperator;
 use musubu_span::Spanned;
@@ -95,10 +95,7 @@ impl PackratAndPrattParser {
             self.tokens.next();
             return self.make_memo_from(key, Pattern::None);
         }
-        let result = self.or(vec![
-            Self::parse_literal_pattern,
-            Self::parse_identifier_pattern,
-        ]);
+        let result = self.or([Self::parse_literal_pattern, Self::parse_identifier_pattern]);
         self.make_memo_from_result(key, result)
     }
 
@@ -125,7 +122,7 @@ impl PackratAndPrattParser {
 
         if let Some(literal) = self.tokens.get_literal().cloned() {
             self.tokens.next();
-            return match literal.to_literal() {
+            return match literal.into_literal() {
                 Ok(literal) => self.make_memo_from(key, Pattern::Literal(literal)),
                 Err(err) => self.make_memo_from_result(key, Err(err)),
             };
@@ -157,7 +154,7 @@ impl PackratAndPrattParser {
         let name = name.to_string();
         self.tokens.next();
 
-        let subpattern = if let Some(MusubuOperator::At) = self.tokens.get_operator() {
+        let _subpattern = if let Some(MusubuOperator::At) = self.tokens.get_operator() {
             self.tokens.next();
 
             self.get_node(Self::parse_pattern_no_top_alt)

@@ -1,12 +1,6 @@
 use super::*;
 
-macro_rules! execution_cases {
-    ($($name:ident: $source:literal => $expected:expr;)*) => {
-        $(#[test] fn $name() { assert_result($source, $expected); })*
-    };
-}
-
-execution_cases! {
+execution_tests! {
     recursive_factorial: "fn main() -> i32 { factorial(6) } fn factorial(n: i32) -> i32 { if n == 0 { 1 } else { n * factorial(n - 1) } }" => 720;
     grouped_rhs_lower_precedence: "fn main() -> i32 { 2 * (3 + 4) }" => 14;
     grouped_rhs_same_precedence: "fn main() -> i32 { 24 / (2 * 3) }" => 4;
@@ -111,33 +105,5 @@ fn host_call_rejects_wrong_scalar_width_and_kind() {
             engine.run_function(0, vec![value]),
             Err(musubu_vm::errors::VMError::ArgumentTypeMismatch)
         ));
-    }
-}
-
-#[test]
-fn scalar_arithmetic_errors_return_to_host() {
-    for expression in [
-        "1 / 0",
-        "2147483647 + 1",
-        "-2147483648 - 1",
-        "2147483647 * 2",
-        "-2147483648 / -1",
-    ] {
-        let mut engine = MusubuEngine::new();
-        assert!(
-            compile(
-                &mut engine,
-                &alloc::format!("fn main() -> i32 {{ {expression} }}")
-            ),
-            "{}",
-            engine.compile_error()
-        );
-        assert!(
-            matches!(
-                engine.run_function(0, vec![]),
-                Err(musubu_vm::errors::VMError::InvalidOperand)
-            ),
-            "{expression}"
-        );
     }
 }

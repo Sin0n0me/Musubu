@@ -3,15 +3,14 @@
 extern crate alloc;
 
 pub mod errors;
-mod matrices;
-mod vectors;
+mod operators;
 
 use crate::errors::TypeCheckError;
 use alloc::boxed::Box;
-use alloc::format;
+
 use alloc::string::ToString;
 use alloc::vec::Vec;
-use musubu_ast::{AssignOperator, Literal, Path, Pattern, TypeKind};
+use musubu_ast::{Literal, Path, Pattern, TypeKind};
 use musubu_primitive::*;
 use musubu_scope::errors::ScopeError;
 use musubu_scope::{Scope, ScopeControl, SymbolStore, TypeSymbol};
@@ -39,6 +38,12 @@ impl ScopeControl<TypeCheckError> for TypeChecker {
     }
 }
 
+impl Default for TypeChecker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TypeChecker {
     pub fn new() -> Self {
         Self {
@@ -62,165 +67,6 @@ impl TypeChecker {
         self.scope_return_stack.push(return_type);
 
         Ok(())
-    }
-
-    pub fn check_binary_operator(
-        &self,
-        operator: &BinaryOperator,
-        lhs: TypeSymbol,
-        rhs: TypeSymbol,
-    ) -> TypeCheckResult<TypeSymbol> {
-        if matches!(lhs.type_kind, PrimitiveType::Matrix { .. })
-            || matches!(rhs.type_kind, PrimitiveType::Matrix { .. })
-        {
-            return self
-                .check_matrix_operator(operator, &lhs.type_kind, &rhs.type_kind)
-                .map(TypeSymbol::new);
-        }
-        if matches!(lhs.type_kind, PrimitiveType::Vector { .. })
-            || matches!(rhs.type_kind, PrimitiveType::Vector { .. })
-        {
-            return self
-                .check_vector_operator(operator, &lhs.type_kind, &rhs.type_kind)
-                .map(TypeSymbol::new);
-        }
-        self.validate_binary_operand(&lhs, &rhs)?;
-
-        match operator {
-            BinaryOperator::Addition
-            | BinaryOperator::Subtract
-            | BinaryOperator::Multiply
-            | BinaryOperator::Divide => {
-                if !lhs.type_kind.is_scalar_type() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?} lhs: {:?} rhs: {:?}", operator, lhs, rhs),
-                        reason: "unsupported binary operator".into(),
-                    });
-                }
-            }
-            BinaryOperator::Modulo
-            | BinaryOperator::And
-            | BinaryOperator::Or
-            | BinaryOperator::Xor
-            | BinaryOperator::LeftShift
-            | BinaryOperator::RightShift => {
-                if !lhs.type_kind.is_integer() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?}", operator),
-                        reason: "unsupported binary operator".into(),
-                    });
-                }
-            }
-        }
-
-        Ok(lhs)
-    }
-
-    pub fn check_assign_operator(
-        &self,
-        operator: &AssignOperator,
-        lhs: TypeSymbol,
-        rhs: TypeSymbol,
-    ) -> TypeCheckResult<TypeSymbol> {
-        if (matches!(lhs.type_kind, PrimitiveType::Matrix { .. })
-            || matches!(rhs.type_kind, PrimitiveType::Matrix { .. }))
-            && !matches!(operator, AssignOperator::Assign)
-        {
-            return self.check_matrix_assignment(operator, lhs, rhs);
-        }
-        if matches!(lhs.type_kind, PrimitiveType::Vector { .. })
-            && !matches!(operator, AssignOperator::Assign)
-        {
-            return self.check_vector_assignment(operator, lhs, rhs);
-        }
-        self.validate_binary_operand(&lhs, &rhs)?;
-
-        if !lhs.is_mutable() {
-            return Err(TypeCheckError::NotMutable {
-                name: lhs.type_kind.to_string(), // TODO
-            });
-        }
-
-        match operator {
-            AssignOperator::Assign => {}
-            AssignOperator::AddAssign
-            | AssignOperator::SubAssign
-            | AssignOperator::MulAssign
-            | AssignOperator::DivAssign => {
-                if !lhs.type_kind.is_scalar_type() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?}", operator),
-                        reason: "unsupported assign operator".into(),
-                    });
-                }
-            }
-            AssignOperator::ModAssign
-            | AssignOperator::AndAssign
-            | AssignOperator::OrAssign
-            | AssignOperator::XorAssign
-            | AssignOperator::LeftShiftAssign
-            | AssignOperator::RightShiftAssign => {
-                if !lhs.type_kind.is_integer() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?}", operator),
-                        reason: "unsupported assign operator".into(),
-                    });
-                }
-            }
-        }
-
-        Ok(lhs)
-    }
-
-    pub fn check_comparison_operator(
-        &self,
-        operator: &ComparisonOperator,
-        lhs: TypeSymbol,
-        rhs: TypeSymbol,
-    ) -> TypeCheckResult<TypeSymbol> {
-        self.validate_binary_operand(&lhs, &rhs)?;
-
-        match operator {
-            ComparisonOperator::Equal | ComparisonOperator::NotEqual => {
-                if !lhs.type_kind.is_scalar_type() && !lhs.type_kind.is_boolean() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?}", operator),
-                        reason: "unsupported comparison operator".into(),
-                    });
-                }
-            }
-            ComparisonOperator::LessThan
-            | ComparisonOperator::LessThanEqual
-            | ComparisonOperator::GreaterThan
-            | ComparisonOperator::GreaterThanEqual => {
-                if !lhs.type_kind.is_scalar_type() {
-                    return Err(TypeCheckError::InvalidOperation {
-                        op: format!("{:?}", operator),
-                        reason: "unsupported comparison operator".into(),
-                    });
-                }
-            }
-        }
-
-        Ok(TypeSymbol::new(PrimitiveType::Boolean))
-    }
-
-    pub fn check_logical_operator(
-        &self,
-        operator: &LogicalOperator,
-        lhs: TypeSymbol,
-        rhs: TypeSymbol,
-    ) -> TypeCheckResult<TypeSymbol> {
-        self.validate_binary_operand(&lhs, &rhs)?;
-
-        if !lhs.type_kind.is_boolean() {
-            return Err(TypeCheckError::InvalidOperation {
-                op: format!("{:?}", operator),
-                reason: "unsupported logical operator".into(),
-            });
-        }
-
-        Ok(lhs)
     }
 
     pub fn check_literal<'a>(
@@ -285,7 +131,7 @@ impl TypeChecker {
 
         // 条件式の戻り型チェック
         let Some(else_body) = else_body else {
-            return Ok(then_body);
+            return Ok(TypeSymbol::default());
         };
 
         if !then_body.is_same_type(&else_body) {
@@ -305,7 +151,7 @@ impl TypeChecker {
             .ok_or(TypeCheckError::InvalidReturnScope)?;
 
         let is_same = if let Some(return_type) = return_type {
-            expect.is_same_type(&return_type)
+            expect.is_same_type(return_type)
         } else {
             expect.type_kind.is_unit()
         };
@@ -366,7 +212,7 @@ impl TypeChecker {
             let segment = &segment.node;
             for arg in &segment.arguments {
                 let arg = &arg.node;
-                self.check_type(scope, &arg)?;
+                self.check_type(scope, arg)?;
             }
         }
 
@@ -489,26 +335,16 @@ impl TypeChecker {
         Ok(())
     }
 
-    fn validate_binary_operand(&self, lhs: &TypeSymbol, rhs: &TypeSymbol) -> TypeCheckResult<()> {
-        if !lhs.is_same_type(rhs) {
-            return Err(TypeCheckError::TypeMismatch {
-                expected: lhs.type_kind.clone(),
-                found: rhs.type_kind.clone(),
-            });
-        }
-
-        if lhs.type_kind.is_pointer() {
-            return Err(TypeCheckError::InvalidOperation {
-                op: "binary operation".to_string(),
-                reason: "pointer operations are not supported".to_string(),
-            });
-        }
-
-        Ok(())
-    }
-
     pub fn resolve_pattern<'a>(
         &self,
+        scope: &Scope<'a>,
+        pattern: &'a Pattern,
+        variable_type: &PrimitiveType,
+    ) -> TypeCheckResult<()> {
+        Self::resolve_pattern_inner(scope, pattern, variable_type)
+    }
+
+    fn resolve_pattern_inner<'a>(
         scope: &Scope<'a>,
         pattern: &'a Pattern,
         variable_type: &PrimitiveType,
@@ -540,7 +376,7 @@ impl TypeChecker {
                     });
                 }
                 for (pattern, ty) in patterns.iter().zip(elements) {
-                    self.resolve_pattern(scope, &pattern.node, ty)?;
+                    Self::resolve_pattern_inner(scope, &pattern.node, ty)?;
                 }
             }
             Pattern::Multiply(patterns) => {
@@ -562,7 +398,7 @@ impl TypeChecker {
 
                 // TODO
             }
-            Pattern::Literal(literal) => {}
+            Pattern::Literal(_) => {}
             Pattern::None => {}
         }
 

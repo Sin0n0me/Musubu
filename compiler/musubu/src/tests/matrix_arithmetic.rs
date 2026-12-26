@@ -75,7 +75,7 @@ macro_rules! matrix_cases {
 matrix_cases! {
     mat_all_elements_add: "fn main() -> mat2x3i32 { mat2x3i32(vec3i32(1,2,3),vec3i32(4,5,6)) + mat2x3i32(vec3i32(-2,3,4),vec3i32(5,-6,7)) }", "mat2x3i32" => &[&[-1,5,7], &[9,-1,13]];
     mat_all_elements_subtract: "fn main() -> mat2x3i32 { mat2x3i32(vec3i32(1,2,3),vec3i32(4,5,6)) - mat2x3i32(vec3i32(-2,3,4),vec3i32(5,-6,7)) }", "mat2x3i32" => &[&[3,-1,-1], &[-1,11,-1]];
-    mat_all_elements_rectangular_product: "fn main() -> mat3x3i32 { mat2x3i32(vec3i32(1,2,3),vec3i32(4,5,6)) * mat3x2i32(vec2i32(7,8),vec2i32(9,10),vec2i32(11,12)) }", "mat3x3i32" => &[&[39,54,69], &[49,68,87], &[59,82,105]];
+    mat_all_elements_rectangular_product: "fn main() -> mat3x3i32 { let a = mat2x3i32(vec3i32(1,2,3),vec3i32(4,5,6)); let b = mat3x2i32(vec2i32(7,8),vec2i32(9,10),vec2i32(11,12)); let c: mat3x3i32 = a * b; c }", "mat3x3i32" => &[&[39,54,69], &[49,68,87], &[59,82,105]];
     mat_outer_product: "fn main() -> mat2x3i32 { mat1x3i32(vec3i32(2,-1,3)) * mat2x1i32(vec1i32(4),vec1i32(-2)) }", "mat2x3i32" => &[&[8,-4,12], &[-4,2,-6]];
     mat_inner_product: "fn main() -> mat1x1i32 { mat3x1i32(vec1i32(2),vec1i32(-1),vec1i32(3)) * mat1x3i32(vec3i32(4,5,-2)) }", "mat1x1i32" => &[&[-3]];
     mat_right_identity: "fn main() -> mat2x3i32 { mat2x3i32(vec3i32(1,-2,3),vec3i32(4,5,-6)) * mat2x2i32(vec2i32(1,0),vec2i32(0,1)) }", "mat2x3i32" => &[&[1,-2,3], &[4,5,-6]];
@@ -120,11 +120,11 @@ fn mat_chained_rectangular_products() {
 fn mat_vector_full_results() {
     let matrix = "let m = mat2x3i32(vec3i32(1,2,3),vec3i32(4,5,6));";
     let column = execute(&alloc::format!(
-        "fn main() -> vec3i32 {{ {matrix} m * vec2i32(2,3) }}"
+        "fn main() -> vec3i32 {{ {matrix} let v: vec3i32 = m * vec2i32(2,3); v }}"
     ));
     assert_integer_vector(&column, &[14, 19, 24]);
     let row = execute(&alloc::format!(
-        "fn main() -> vec2i32 {{ {matrix} vec3i32(2,3,4) * m }}"
+        "fn main() -> vec2i32 {{ {matrix} let v: vec2i32 = vec3i32(2,3,4) * m; v }}"
     ));
     assert_integer_vector(&row, &[20, 47]);
 }

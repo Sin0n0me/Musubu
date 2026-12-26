@@ -1,13 +1,15 @@
+mod calls;
 mod matrix_buffer;
 #[cfg(test)]
 mod tests;
 mod value;
 use crate::MusubuValue;
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
+pub use calls::*;
 use core::{ffi::c_char, ptr, slice, str};
 pub use matrix_buffer::*;
 use musubu_engine::MusubuEngine;
-use musubu_primitive::{ToPrimitiveType, Value};
+use musubu_primitive::Value;
 use value::HostValue;
 pub use value::MusubuValueHandle;
 
@@ -166,126 +168,6 @@ pub unsafe extern "C" fn value_create_enum(
     }
 }
 
-fn resolve_function(engine: &MusubuEngine, name: &str) -> Result<usize, String> {
-    engine
-        .get_function_id(&format!("musubu::{name}"))
-        .ok_or_else(|| format!("undefined function `{name}`"))
-}
-
-fn execute(
-    engine: &MusubuEngine,
-    id: usize,
-    name: Option<&str>,
-    args: &[HostValue],
-) -> Result<HostValue, String> {
-    let function = engine
-        .get_function(id)
-        .ok_or_else(|| format!("undefined function ID {id}"))?;
-    if !value::supported(&function.return_type)
-        || function.parameters.iter().any(|ty| !value::supported(ty))
-    {
-        return Err(String::from(
-            "unsupported FFI signature: expected scalar, enum, vec or mat types",
-        ));
-    }
-    if args.len() != function.parameters.len() {
-        let label = match name {
-            Some(name) => format!("`{name}`"),
-            None => format!("ID {id}"),
-        };
-        return Err(format!(
-            "function {label} expects {} arguments, found {}",
-            function.parameters.len(),
-            args.len()
-        ));
-    }
-    let args = args
-        .iter()
-        .zip(&function.parameters)
-        .enumerate()
-        .map(|(i, (arg, ty))| {
-            arg.to_runtime(ty)
-                .map_err(|error| format!("argument {i}: {error}"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let result = engine
-        .run_function(id, args)
-        .map_err(|error| format!("VM error: {error:?}"))?
-        .unwrap_or(Value::Unit);
-    if result.to_type() != function.return_type {
-        return Err(String::from(
-            "VM return type does not match the declared return type",
-        ));
-    }
-    HostValue::from_runtime(result)
-}
-
-/// Calls a function with borrowed input handles and returns a new owned handle.
-/// # Safety
-/// Same contract as value_create_scalar. name is a UTF-8 byte range, arguments
-/// contains count live handle pointers (may be null for zero). No handles are consumed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn call_function_value(
-    engine: *mut MusubuEngine,
-    name: *const c_char,
-    name_length: usize,
-    arguments: *const *const MusubuValueHandle,
-    count: usize,
-    output: *mut *mut MusubuValueHandle,
-) -> bool {
-    unsafe {
-        write_result(engine, output, |engine| {
-            let name = text(name, name_length)?;
-            let result = execute(
-                engine,
-                resolve_function(engine, name)?,
-                Some(name),
-                &children(arguments, count)?,
-            )?;
-            Ok(MusubuValueHandle::owned(result))
-        })
-    }
-}
-
-/// Resolves a source function name once for repeated calls by ID.
-/// IDs are engine-local; resolve again after any compilation attempt.
-/// # Safety
-/// Same contract as value_create_scalar. name contains name_length UTF-8 bytes.
-/// output must point to writable usize storage.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn get_function_id(
-    engine: *mut MusubuEngine,
-    name: *const c_char,
-    name_length: usize,
-    output: *mut usize,
-) -> bool {
-    unsafe {
-        write_result(engine, output, |engine| {
-            resolve_function(engine, text(name, name_length)?)
-        })
-    }
-}
-
-/// Calls a resolved function without string construction or name lookup.
-/// IDs must be obtained from this engine since its last compilation attempt.
-/// # Safety
-/// Same pointer and ownership contract as call_function_value.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn call_function_value_by_id(
-    engine: *mut MusubuEngine,
-    function_id: usize,
-    arguments: *const *const MusubuValueHandle,
-    count: usize,
-    output: *mut *mut MusubuValueHandle,
-) -> bool {
-    unsafe {
-        write_result(engine, output, |engine| {
-            let result = execute(engine, function_id, None, &children(arguments, count)?)?;
-            Ok(MusubuValueHandle::owned(result))
-        })
-    }
-}
-
 /// Copies a scalar payload out of a handle. Aggregate handles are rejected.
 /// # Safety
 /// Same contract as value_create_scalar; value must be a live handle.
@@ -297,7 +179,9 @@ pub unsafe extern "C" fn value_get_scalar(
 ) -> bool {
     unsafe {
         write_result(engine, output, |_| match handle(value)? {
-            HostValue::Plain(value) => MusubuValue::from_value(value.clone()),
+            HostValue::Plain(
+                value @ (Value::Unit | Value::Bool(_) | Value::Integer(_) | Value::Float(_)),
+            ) => MusubuValue::from_value(value.clone()),
             _ => Err(String::from("value is not a scalar")),
         })
     }

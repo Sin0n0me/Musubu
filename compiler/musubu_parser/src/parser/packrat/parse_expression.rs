@@ -22,7 +22,7 @@ impl PackratAndPrattParser {
             None => (),
         };
 
-        let Ok(result) = self.or(vec![
+        let Ok(result) = self.or([
             Self::parse_expression_without_block,
             Self::parse_expression_with_block,
         ]) else {
@@ -55,7 +55,7 @@ impl PackratAndPrattParser {
 
     pub(super) fn parse_primary_expression(&mut self) -> ParseResult {
         // Pratt owns operator precedence; nested expressions start independently at binding power 0.
-        self.or(vec![
+        self.or([
             Self::parse_literal_expression,
             Self::parse_path_expression,
             Self::parse_continue_expression,
@@ -74,7 +74,7 @@ impl PackratAndPrattParser {
 
         let literal = if let Some(literal) = self.tokens.get_literal().cloned() {
             self.tokens.next();
-            match literal.to_literal() {
+            match literal.into_literal() {
                 Ok(literal) => literal,
                 Err(err) => return self.make_memo_from_result(key, Err(err)),
             }
@@ -108,7 +108,7 @@ impl PackratAndPrattParser {
         }
 
         // PathInExpression | QualifiedPathInExpression
-        let Ok(result) = self.or(vec![
+        let Ok(result) = self.or([
             Self::parse_path_in_expression,
             Self::parse_qualified_path_in_expression,
         ]) else {
@@ -205,7 +205,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        let result = self.or(vec![
+        let result = self.or([
             Self::parse_block_expression,
             Self::parse_loop_expression,
             Self::parse_if_expression,
@@ -232,11 +232,11 @@ impl PackratAndPrattParser {
         let statements = self
             .option(Self::parse_statements)
             .and_then(|memo| memo.get_node())
-            .and_then(|node| {
+            .map(|node| {
                 let ASTNode::Statements(statements) = node.as_ref().clone() else {
                     unreachable!()
                 };
-                Some(statements)
+                statements
             })
             .unwrap_or_default();
 
@@ -262,7 +262,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         }
 
-        let Ok(result) = self.or(vec![
+        let Ok(result) = self.or([
             Self::parse_infinite_loop_expression,
             Self::parse_predicate_loop_expression,
             Self::parse_iterator_loop_expression,
@@ -362,8 +362,7 @@ impl PackratAndPrattParser {
         // ExpressionWithoutBlock
         if let Some(node) = self
             .option(Self::parse_expression_without_block)
-            .map(|memo| memo.get_node())
-            .flatten()
+            .and_then(|memo| memo.get_node())
         {
             let ASTNode::Expression(expr) = node.as_ref().clone() else {
                 unreachable!();
@@ -390,7 +389,7 @@ impl PackratAndPrattParser {
         }
 
         // `;` | Item | LetStatement | ExpressionStatement
-        let result = self.or(vec![
+        let result = self.or([
             |parser: &mut Self| -> ParseResult {
                 let key = parser.make_key(";");
                 let Some(MusubuOperator::Semicolon) = parser.tokens.get_operator() else {
@@ -498,7 +497,7 @@ impl PackratAndPrattParser {
             return Ok(memo);
         };
 
-        let result = self.or(vec![
+        let result = self.or([
             // ExpressionWithoutBlock `;`
             |parser: &mut Self| -> ParseResult {
                 let result = parser.parse_expression_without_block()?;
