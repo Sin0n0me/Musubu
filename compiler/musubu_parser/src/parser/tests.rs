@@ -312,10 +312,6 @@ mod parser_cases {
         format!("fn main() {{ {src} }}")
     }
 
-    fn parse_fn_err(src: &str) {
-        parse_err(&wrap_fn(src));
-    }
-
     fn parse_err(src: &str) {
         let result = PackratAndPrattParser::new(tokenize_from_str(src)).parse();
         assert!(
@@ -758,7 +754,10 @@ mod parser_cases {
         };
 
         assert_eq!(ident, "a");
-        assert!(return_type.is_some());
+        let TypeKind::PathType(path) = return_type.unwrap().node else {
+            panic!("expected a return type path")
+        };
+        assert_eq!(path.node.segments[0].node.ident, "i32");
 
         let body = body.unwrap();
 
@@ -969,272 +968,99 @@ mod parser_cases {
     }
 
     #[test]
-    fn test_enum_item() {
-        let node = parsed("enum A { B }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
-        };
-
-        let Item::Enumeration { name, items } = item.node else {
-            panic!()
-        };
-
-        assert_eq!(name, "A");
-        assert_eq!(items.len(), 1);
-    }
-
-    #[test]
-    fn test_enum_items() {
-        let node = parsed("enum A { B, C, D, E }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
-        };
-
-        let Item::Enumeration { name, items } = item.node else {
-            panic!()
-        };
-
-        assert_eq!(name, "A");
-        assert_eq!(items.len(), 4);
-    }
-
-    // =========================
-    // Type
-    // =========================
-
-    #[test]
-    fn test_type_path() {
-        let ty = TypeKind::make_single_type("i32".to_string(), DUMMY_SPAN);
-        let TypeKind::PathType(path) = ty else {
-            panic!();
-        };
-
-        assert_eq!(path.node.segments[0].node.ident, "i32");
-    }
-
-    #[test]
-    fn test_function_type() {
-        let ty = TypeKind::Function {
-            arguments: vec![sp(TypeKind::Primitive(PrimitiveType::Unit))],
-            return_type: sp_box(TypeKind::Primitive(PrimitiveType::Unit)),
-        };
-
-        match ty {
-            TypeKind::Function { arguments, .. } => {
-                assert_eq!(arguments.len(), 1);
-            }
-            _ => panic!(),
+    fn parses_single_and_multiple_enum_variants() {
+        for (source, count) in [("enum A { B }", 1), ("enum A { B, C, D, E }", 4)] {
+            let ASTNode::Item { item, .. } = parsed(source) else {
+                panic!("expected an item in {source}");
+            };
+            let Item::Enumeration { name, items } = item.node else {
+                panic!("expected an enum in {source}");
+            };
+            assert_eq!(name, "A");
+            assert_eq!(items.len(), count, "{source}");
         }
     }
 
-    // =========================
-    // Pattern
-    // =========================
-
     #[test]
-    fn test_pattern_identifier() {
-        let pattern = Pattern::Identifier {
-            ident: "a".to_string(),
-            mutable: false,
-            reference: false,
+    fn parses_tuple_binding_with_mutability() {
+        let Statement::Let { name, .. } = extract_first(parsed_fn("let (a, mut b) = (1, 2);"))
+        else {
+            panic!("expected a let statement");
         };
-        let Pattern::Identifier { ident, .. } = pattern else {
-            panic!();
+        let Pattern::Tuple(elements) = name.node else {
+            panic!("expected a tuple binding");
         };
-
-        assert_eq!(ident, "a");
-    }
-
-    #[test]
-    fn test_pattern_tuple_like() {
-        let pattern = Pattern::Multiply(vec![
-            sp(Pattern::Identifier {
-                ident: "a".to_string(),
-                mutable: false,
-                reference: false,
-            }),
-            sp(Pattern::Identifier {
-                ident: "b".to_string(),
-                mutable: false,
-                reference: false,
-            }),
-        ]);
-
-        match pattern {
-            Pattern::Multiply(v) => assert_eq!(v.len(), 2),
-            _ => panic!(),
+        assert_eq!(elements.len(), 2);
+        for (element, expected) in elements.iter().zip([("a", false), ("b", true)]) {
+            let Pattern::Identifier {
+                ident,
+                mutable,
+                reference,
+            } = &element.node
+            else {
+                panic!("expected an identifier");
+            };
+            assert_eq!((ident.as_str(), *mutable), expected);
+            assert!(!reference);
         }
     }
 
-    //
-
-    // 基本構文エラー
-
     #[test]
-    fn test_error_empty_expression() {
-        parse_err(";");
-    }
-
-    #[test]
-    fn test_error_incomplete_binary() {
-        parse_err("1 + ;");
-    }
-
-    #[test]
-    fn test_error_missing_rhs() {
-        parse_err("a = ;");
-    }
-
-    #[test]
-    fn test_error_missing_lhs() {
-        parse_err("= 10;");
-    }
-
-    #[test]
-    fn test_error_unclosed_paren() {
-        parse_err("(1 + 2;");
-    }
-
-    #[test]
-    fn test_error_unclosed_block() {
-        parse_err("{ let a = 10;");
-    }
-
-    #[test]
-    fn test_error_extra_closing() {
-        parse_err("1 + 2);");
-    }
-
-    // if
-
-    #[test]
-    fn test_error_if_no_condition() {
-        parse_err("if { 1; }");
-    }
-
-    #[test]
-    fn test_error_if_no_block() {
-        parse_err("if a;");
-    }
-
-    #[test]
-    fn test_error_else_without_if() {
-        parse_err("else { 1; }");
-    }
-
-    #[test]
-    fn test_error_while_no_condition() {
-        parse_err("while { 1; }");
-    }
-
-    #[test]
-    fn test_error_for_invalid_syntax() {
-        parse_err("for in a { }");
-    }
-
-    #[test]
-    fn test_error_let_no_name() {
-        parse_err("let = 10;");
-    }
-
-    // let
-
-    #[test]
-    fn test_error_let_no_initializer() {
-        parse_err("let a = ;");
-    }
-
-    #[test]
-    fn test_error_let_invalid_pattern() {
+    fn rejects_statements_at_module_scope() {
+        parse_err("let a = 10;");
+        parse_err("1 + 2;");
         parse_err("let 123 = 10;");
-    }
-
-    // 関数
-
-    #[test]
-    fn test_error_fn_no_name() {
-        parse_err("fn () {}");
-    }
-
-    #[test]
-    fn test_error_fn_unclosed_params() {
-        parse_err("fn main( {}");
-    }
-
-    #[test]
-    fn test_error_fn_invalid_param() {
-        parse_err("fn main(a i32) {}");
-    }
-
-    #[test]
-    fn test_error_struct_invalid_field() {
-        parse_err("struct A { x i32 }");
-    }
-
-    #[test]
-    fn test_error_enum_invalid() {
-        parse_err("enum A { , }");
-    }
-
-    // 呼び出し, アクセス
-
-    #[test]
-    fn test_error_call_missing_comma() {
-        parse_err("foo(1 2);");
-    }
-
-    #[test]
-    fn test_error_call_unclosed() {
-        parse_err("foo(1, 2;");
-    }
-
-    #[test]
-    fn test_error_field_access() {
-        parse_err("a.;");
-    }
-
-    #[test]
-    fn test_error_index_missing() {
-        parse_err("a[];");
-    }
-
-    // 制御構文
-    #[test]
-    fn test_error_return_invalid() {
         parse_err("return return;");
     }
 
     #[test]
-    fn test_error_break_invalid() {
-        parse_err("break 1 2;");
+    fn rejects_malformed_function_bodies() {
+        for (invalid, valid) in [
+            ("1 + ;", "1 + 2;"),
+            ("a = ;", "a = 1;"),
+            ("= 10;", "a = 10;"),
+            ("(1 + 2;", "(1 + 2);"),
+            ("{ let a = 10;", "{ let a = 10; }"),
+            ("1 + 2);", "1 + 2;"),
+            ("if { 1; }", "if true { 1; }"),
+            ("if a;", "if a {}"),
+            ("else { 1; }", "if a {} else { 1; }"),
+            ("while { 1; }", "while true { 1; }"),
+            ("for in a { }", "for x in a { }"),
+            ("let = 10;", "let a = 10;"),
+            ("let a = ;", "let a = 1;"),
+            ("let (a,, b) = (1, 2);", "let (a, b) = (1, 2);"),
+            ("foo(1 2);", "foo(1, 2);"),
+            ("foo(1, 2;", "foo(1, 2);"),
+            ("a.;", "a.x;"),
+            ("a[];", "a[0];"),
+            ("return 1 + ;", "return 1;"),
+            ("break 1 2;", "break 1;"),
+            ("continue 1;", "continue;"),
+            ("let a = if { 1; };", "let a = if true { 1; };"),
+            ("let a = (1 + );", "let a = (1 + 2);"),
+            ("while a { if b { } else }", "while a { if b { } else {} }"),
+        ] {
+            let source = wrap_fn(valid);
+            PackratAndPrattParser::new(tokenize_from_str(&source))
+                .parse()
+                .unwrap_or_else(|error| panic!("rejected {source}: {error:?}"));
+            parse_err(&wrap_fn(invalid));
+        }
     }
 
     #[test]
-    fn test_error_continue_invalid() {
-        parse_err("continue 1;");
-    }
-
-    // 複合エラー
-
-    #[test]
-    fn test_error_complex_1() {
-        parse_fn_err("let a = if { 1; };");
-    }
-
-    #[test]
-    fn test_error_complex_2() {
-        parse_fn_err("let a = (1 + ); ");
-    }
-
-    #[test]
-    fn test_error_complex_3() {
-        parse_fn_err("while a { if b { } else }");
-    }
-
-    #[test]
-    fn test_error_complex_4() {
-        parse_err("fn main( { let a = 10; }");
+    fn rejects_malformed_items() {
+        for source in [
+            ";",
+            "fn () {}",
+            "fn main( {}",
+            "fn main(a i32) {}",
+            "struct A { x i32 }",
+            "enum A { , }",
+            "fn main( { let a = 10; }",
+        ] {
+            parse_err(source);
+        }
     }
 }
