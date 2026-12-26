@@ -147,58 +147,15 @@ impl PackratAndPrattParser {
         }
     }
 
-    // Item ::= VisItem
     fn parse_item(&mut self) -> ParseResult {
-        let key = self.make_key("Item");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
+        use crate::lexer::musubu_keywords::MusubuKeyword;
+        match self.tokens.get_keyword() {
+            Some(MusubuKeyword::Fn) => self.parse_function(),
+            Some(MusubuKeyword::Struct) => self.parse_struct(),
+            Some(MusubuKeyword::Enum) => self.parse_enumeration(),
+            _ => Err(ParseError::NotMatch),
         }
-
-        let Ok(Some(node)) = self
-            .parse_visitem()
-            .map(|memo| memo.get_node().as_deref().cloned())
-        else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-        let ASTNode::Item { .. } = &node else {
-            unreachable!();
-        };
-
-        self.make_memo_from_node(key, Rc::new(node))
     }
-
-    // VisItem ::= Visibility? (
-    //           | Function
-    //           | Struct
-    //           | Enumeration
-    //
-    // )
-    fn parse_visitem(&mut self) -> ParseResult {
-        let key = self.make_key("VisItem");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-
-        let _vis = self.option(Self::parse_visibility);
-
-        let result = self.or([
-            Self::parse_function,
-            Self::parse_struct,
-            Self::parse_enumeration,
-        ]);
-        self.make_memo_from_result(key, result)
-    }
-
-    fn parse_visibility(&mut self) -> ParseResult {
-        let key = self.make_key("Visibility");
-        if let Some(memo) = self.get_memo(&key) {
-            return Ok(memo);
-        }
-        // TODO
-        self.make_memo_from_result(key, Err(ParseError::NotMatch))
-    }
-
-    // ConstantItem ::= `const` ( IDENTIFIER | `_` ) `:` Type ( `=` Expression )? `;`
 
     fn get_expr<F>(&mut self, function: F) -> Result<SpannedBox<Expression>, ParseError>
     where
