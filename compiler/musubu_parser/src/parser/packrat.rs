@@ -177,7 +177,7 @@ impl PackratAndPrattParser {
             return Err(ParseError::NotMatch);
         };
         let ASTNode::Expression(expr) = node else {
-            unreachable!();
+            return Err(ParseError::UnexpectedAST);
         };
 
         Ok(expr)

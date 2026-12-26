@@ -194,6 +194,13 @@ impl PrimitiveType {
     }
 
     pub fn from(name: &str) -> Option<Self> {
+        Self::parse_scalar(name)
+            .or_else(|| Self::parse_vec(name.strip_prefix("vec")?))
+            .or_else(|| Self::parse_matrix(name.strip_prefix("mat")?))
+    }
+
+    // A vector or matrix suffix cannot itself be a composite type.
+    fn parse_scalar(name: &str) -> Option<Self> {
         if name == "bool" {
             return Some(Self::Boolean);
         }
@@ -230,15 +237,6 @@ impl PrimitiveType {
             return Some(Self::Float { byte });
         }
 
-        // ベクトル
-        if let Some(postfix) = name.strip_prefix("vec") {
-            return Self::parse_vec(postfix);
-        }
-
-        // 行列
-        if let Some(postfix) = name.strip_prefix("mat") {
-            return Self::parse_matrix(postfix);
-        }
         None
     }
 
@@ -260,7 +258,7 @@ impl PrimitiveType {
         }
 
         // 内部の型
-        let ty = Self::from(spec_ty)?;
+        let ty = Self::parse_scalar(spec_ty)?;
         if !matches!(
             ty,
             Self::Integer {
@@ -301,7 +299,7 @@ impl PrimitiveType {
                 type_kind: Box::new(PrimitiveType::default_float()),
             });
         }
-        let ty = Self::from(spec_ty)?;
+        let ty = Self::parse_scalar(spec_ty)?;
         if !matches!(
             ty,
             Self::Integer {

@@ -244,7 +244,7 @@ fn make_ast_from_operator(
         [Some(_), Some(_), Some(_)] => Err(ParseError::Unsupported {
             feature: "ternary operators",
         }),
-        _ => unreachable!(),
+        _ => Err(ParseError::UnexpectedAST),
     }
 }
 
@@ -332,7 +332,7 @@ fn make_brackets_ast(
             arguments,
         }
         .make_node(span),
-        _ => unreachable!(),
+        _ => return Err(ParseError::UnexpectedAST),
     };
 
     Ok(Rc::new(node))

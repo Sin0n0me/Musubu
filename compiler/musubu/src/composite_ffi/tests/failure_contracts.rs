@@ -116,11 +116,16 @@ fn token_validation_is_read_only_and_rejects_invalid_inputs() {
 }
 
 #[test]
-fn rejected_data_flow_keeps_previous_program_and_token() {
+fn rejected_source_keeps_previous_program_and_token() {
     let mut engine = engine("fn f() -> i32 { 41 }");
     let mut token = MusubuFunctionToken::default();
     assert!(unsafe { get_function_token(&mut engine, b"f".as_ptr().cast(), 1, &mut token) });
+    let invalid_type = format!("fn f(x: {}i32) {{}}", "vec2mat2x2".repeat(1024));
     for source in [
+        invalid_type.as_str(),
+        "fn f(x: Callback(i32)) {}",
+        "fn f() -> i32() {}",
+        "fn f(x: Callback::()) {}",
         "fn f() -> i32 {}",
         "fn f() -> i32 { if true { 42 } }",
         "fn f() -> i32 { let x: i32; x }",
@@ -132,6 +137,12 @@ fn rejected_data_flow_keeps_previous_program_and_token() {
         let diagnostic = unsafe { slice::from_raw_parts(diagnostic.cast::<u8>(), length) };
         let diagnostic = str::from_utf8(diagnostic).unwrap();
         assert!(diagnostic.contains("error:"));
+        if source.contains("Callback") || source.contains("i32()") {
+            assert!(
+                diagnostic.contains("function-style type paths"),
+                "{diagnostic}"
+            );
+        }
         assert!(diagnostic.contains("<input>:1:"));
         assert!(diagnostic.contains('^'));
         let result = call_token(&mut engine, &token).unwrap();

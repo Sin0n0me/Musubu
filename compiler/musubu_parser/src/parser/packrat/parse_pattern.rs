@@ -25,7 +25,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Pattern(first) = first else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         // ( `|` PatternNoTopAlt )*
@@ -44,15 +44,13 @@ impl PackratAndPrattParser {
             let mut patterns = patterns
                 .into_iter()
                 .map(|memo| {
-                    let Some(node) = memo.get_node() else {
-                        unreachable!();
-                    };
+                    let node = memo.get_node().ok_or(ParseError::UnexpectedAST)?;
                     let ASTNode::Pattern(pattern) = node.as_ref().clone() else {
-                        unreachable!()
+                        return Err(ParseError::UnexpectedAST);
                     };
-                    pattern
+                    Ok(pattern)
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, _>>()?;
 
             patterns.insert(0, first);
 

@@ -3,9 +3,8 @@ use crate::{
     lexer::token::MusubuOperator,
     parser::packrat::{PackratAndPrattParser, ParseResult},
 };
-use alloc::{boxed::Box, rc::Rc, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
 use musubu_ast::{ASTNode, Path, PathSegment, TypeKind};
-use musubu_primitive::PrimitiveType;
 use musubu_span::Spanned;
 
 impl PackratAndPrattParser {
@@ -17,7 +16,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Type(_) = kind.as_ref() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         self.make_memo_from_node(key, kind)
@@ -61,13 +60,8 @@ impl PackratAndPrattParser {
         });
         let mut segments = segments
             .into_iter()
-            .map(|memo| {
-                let Some(node) = memo.get_node() else {
-                    unreachable!();
-                };
-                node
-            })
-            .collect::<Vec<_>>();
+            .map(|memo| memo.get_node().ok_or(ParseError::UnexpectedAST))
+            .collect::<Result<Vec<_>, _>>()?;
         segments.insert(0, first);
 
         // 変換
@@ -75,11 +69,11 @@ impl PackratAndPrattParser {
             .into_iter()
             .map(|seg| {
                 let ASTNode::PathSegment(seg) = seg.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                seg.clone()
+                Ok(seg.clone())
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()?;
 
         let span = self.make_span(&key);
         self.make_memo_from(
@@ -91,7 +85,7 @@ impl PackratAndPrattParser {
         )
     }
 
-    // TypePathSegment ::= PathIdentSegment (`::`? (GenericArgs | TypePathFn))?
+    // TypePathSegment ::= PathIdentSegment (`::`? GenericArgs)?
     fn parse_type_path_segment(&mut self) -> ParseResult {
         let key = rule_key!(self, "TypePathSegment");
 
@@ -100,133 +94,43 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Segment(name) = segment.as_ref() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
-        // (`::`? (GenericArgs | TypePathFn))?
+        let position = self.tokens.get_position();
+        if self.tokens.get_operator() == Some(&MusubuOperator::Path) {
+            self.tokens.next();
+        }
+        if self.tokens.get_operator() == Some(&MusubuOperator::LeftParenthesis) {
+            self.tokens.next();
+            return self.make_memo_from_result(
+                key,
+                Err(ParseError::Unsupported {
+                    feature: "function-style type paths",
+                }),
+            );
+        }
         let arguments = self
-            .option(|parser: &mut Self| -> ParseResult {
-                if let Some(MusubuOperator::Path) = parser.tokens.get_operator() {
-                    parser.tokens.next();
-                }
-                parser.or([Self::parse_generic_args, Self::parse_type_path_fn])
-            })
+            .option(Self::parse_generic_args)
             .and_then(|memo| memo.get_node())
             .map(|node| {
                 let ASTNode::Arguments(args) = node.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                args.clone()
+                Ok(args.clone())
             })
-            .unwrap_or_default();
+            .transpose()?;
+        if arguments.is_none() {
+            // A path separator without generic arguments belongs to the next segment.
+            self.tokens.set_position(position);
+        }
 
         self.make_memo_from(
             key,
             PathSegment {
                 ident: name.node.clone(),
-                arguments,
+                arguments: arguments.unwrap_or_default(),
             },
         )
-    }
-
-    // TypePathFn ::= `(` TypePathFnInputs? `)` (`->` TypeNoBounds)?
-    fn parse_type_path_fn(&mut self) -> ParseResult {
-        let key = rule_key!(self, "TypePathFn");
-
-        // `(`
-        let Some(MusubuOperator::LeftParenthesis) = self.tokens.get_operator() else {
-            return self.make_memo_from_result(key, Err(ParseError::Expected { rule: "`(`" }));
-        };
-        self.tokens.next();
-
-        // TypePathFnInputs?
-        let arguments = self
-            .option(Self::parse_type_path_inputs)
-            .and_then(|memo| memo.get_node())
-            .map(|kind| {
-                let ASTNode::Arguments(types) = kind.as_ref() else {
-                    unreachable!();
-                };
-                types.to_vec()
-            })
-            .unwrap_or_default();
-
-        // `)`
-        let Some(MusubuOperator::RightParenthesis) = self.tokens.get_operator() else {
-            return self.make_memo_from_result(key, Err(ParseError::Expected { rule: "`)`" }));
-        };
-        self.tokens.next();
-
-        // TypeNoBounds
-        let return_type = self
-            .option(|parser| {
-                let Some(MusubuOperator::RightArrow) = parser.tokens.get_operator() else {
-                    return Err(ParseError::NotMatch);
-                };
-                parser.tokens.next();
-                parser.parse_type_no_bounds()
-            })
-            .and_then(|memo| memo.get_node())
-            .and_then(|kind| {
-                let ASTNode::Type(type_kind) = kind.as_ref() else {
-                    return None;
-                };
-                Some(Spanned {
-                    node: Box::new(type_kind.node.clone()),
-                    span: type_kind.span,
-                })
-            })
-            .unwrap_or(Spanned {
-                node: Box::new(TypeKind::Primitive(PrimitiveType::Unit)),
-                span: self.make_span(&key),
-            });
-
-        self.make_memo_from(
-            key,
-            TypeKind::Function {
-                return_type,
-                arguments,
-            },
-        )
-    }
-
-    // TypePathFnInputs ::= Type (`,` Type)* `,`?
-    fn parse_type_path_inputs(&mut self) -> ParseResult {
-        let key = rule_key!(self, "TypePathFnInputs");
-
-        // Type
-        let Ok(first) = self.get_node(Self::parse_type) else {
-            return self.make_memo_from_result(key, Err(ParseError::NotMatch));
-        };
-
-        let Some(mut inputs) = self
-            .zero_or_more(|parser: &mut Self| -> ParseResult {
-                let Some(MusubuOperator::Comma) = parser.tokens.get_operator() else {
-                    return Err(ParseError::NotMatch);
-                };
-                parser.tokens.next();
-                parser.parse_type()
-            })
-            .into_iter()
-            .map(|memo| memo.get_node())
-            .collect::<Option<Vec<_>>>()
-        else {
-            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
-        };
-
-        inputs.insert(0, first);
-
-        // 変換
-        let types = inputs
-            .into_iter()
-            .map(|kind| {
-                let ASTNode::Type(t) = kind.as_ref() else {
-                    unreachable!();
-                };
-                t.clone()
-            })
-            .collect::<Vec<_>>();
-
-        self.make_memo_from_node(key, Rc::new(ASTNode::Arguments(types)))
     }
 }

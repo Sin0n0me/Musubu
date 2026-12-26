@@ -34,13 +34,8 @@ impl PackratAndPrattParser {
                 parser.parse_path_expr_segment()
             })
             .into_iter()
-            .map(|memo| {
-                let Some(node) = memo.get_node() else {
-                    unreachable!()
-                };
-                node
-            })
-            .collect::<Vec<_>>();
+            .map(|memo| memo.get_node().ok_or(ParseError::UnexpectedAST))
+            .collect::<Result<Vec<_>, _>>()?;
 
         // 結合
         segments.insert(0, first_segment);
@@ -50,11 +45,11 @@ impl PackratAndPrattParser {
             .into_iter()
             .map(|component| {
                 let ASTNode::PathSegment(param) = component.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                param.clone()
+                Ok(param.clone())
             })
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()?;
 
         self.make_memo_from(key, Path { segments })
     }
@@ -68,7 +63,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Segment(segment) = result.as_ref() else {
-            unreachable!();
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         // ( `::` GenericArgs )?
@@ -83,10 +78,11 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|kind| {
                 let ASTNode::Arguments(args) = kind.as_ref() else {
-                    unreachable!();
+                    return Err(ParseError::UnexpectedAST);
                 };
-                args.clone()
+                Ok(args.clone())
             })
+            .transpose()?
             .unwrap_or_default();
 
         self.make_memo_from(

@@ -19,10 +19,11 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
             .map(|node| {
                 let ASTNode::Statements(statements) = node.as_ref().clone() else {
-                    unreachable!()
+                    return Err(ParseError::UnexpectedAST);
                 };
-                statements
+                Ok(statements)
             })
+            .transpose()?
             .unwrap_or_default();
 
         // `}`
@@ -48,7 +49,7 @@ impl PackratAndPrattParser {
                     return self.make_memo_from_result(key, Err(ParseError::NotMatch));
                 };
                 let ASTNode::Statement(statement) = node.as_ref() else {
-                    unreachable!();
+                    return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
                 };
                 statements.push(statement.clone());
             }
@@ -60,7 +61,7 @@ impl PackratAndPrattParser {
             .and_then(|memo| memo.get_node())
         {
             let ASTNode::Expression(expr) = node.as_ref().clone() else {
-                unreachable!();
+                return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
             };
             let span = expr.span;
             statements.push(Spanned {
@@ -101,7 +102,7 @@ impl PackratAndPrattParser {
             ASTNode::Item { item, .. } => Statement::Item(item),
             ASTNode::Expression(expr) => Statement::Expression(expr),
             ASTNode::Statement(statement) => statement.node,
-            _ => unreachable!(),
+            _ => return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST)),
         };
 
         self.make_memo_from(key, statement)
@@ -137,7 +138,7 @@ impl PackratAndPrattParser {
                 );
             };
             let ASTNode::Type(ty) = node.as_ref() else {
-                unreachable!();
+                return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
             };
             Some(ty.clone())
         } else {
@@ -156,7 +157,7 @@ impl PackratAndPrattParser {
                 );
             };
             let ASTNode::Expression(expr) = node.as_ref() else {
-                unreachable!();
+                return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
             };
             Some(expr.clone())
         } else {
@@ -210,7 +211,7 @@ impl PackratAndPrattParser {
             return self.make_memo_from_result(key, Err(ParseError::NotMatch));
         };
         let ASTNode::Expression(expr) = node.as_ref().clone() else {
-            unreachable!("");
+            return self.make_memo_from_result(key, Err(ParseError::UnexpectedAST));
         };
 
         self.make_memo_from(key, Statement::Expression(expr))
