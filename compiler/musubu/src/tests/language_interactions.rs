@@ -107,33 +107,3 @@ fn host_call_rejects_wrong_scalar_width_and_kind() {
         ));
     }
 }
-
-#[test]
-fn scalar_arithmetic_errors_return_to_host() {
-    for expression in [
-        "1 / 0",
-        "2147483647 + 1",
-        "-2147483648 - 1",
-        "2147483647 * 2",
-        "-2147483648 / -1",
-    ] {
-        let mut engine = MusubuEngine::new();
-        assert!(
-            compile(
-                &mut engine,
-                &alloc::format!("fn main() -> i32 {{ {expression} }}")
-            ),
-            "{}",
-            engine.compile_error()
-        );
-        assert!(
-            matches!(
-                engine.run_function(0, vec![]),
-                Err(musubu_vm::errors::VMError::DivisionByZero) if expression == "1 / 0"
-            ) || matches!(engine.run_function(0, vec![]),
-                Err(musubu_vm::errors::VMError::ArithmeticOverflow) if expression != "1 / 0"
-            ),
-            "{expression}"
-        );
-    }
-}

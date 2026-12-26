@@ -2,6 +2,7 @@ use alloc::vec;
 use musubu_driver::{compile, compile_with_filename};
 use musubu_engine::MusubuEngine;
 use musubu_primitive::{Integer, Value};
+use musubu_vm::errors::VMError;
 
 macro_rules! execution_tests {
     ($($name:ident: $source:literal => $expected:expr;)*) => {
@@ -43,19 +44,49 @@ mod diagnostic_regressions;
 mod language_interactions;
 mod matrix_arithmetic;
 
+fn execution_error(source: &str) -> VMError {
+    let mut engine = MusubuEngine::new();
+    assert!(compile(&mut engine, source), "{}", engine.compile_error());
+    engine.run_function(0, vec![]).expect_err(source)
+}
+
 #[test]
-fn vec_integer_arithmetic_errors() {
-    for expression in [
-        "vec1i8(127i8) + vec1i8(1i8)",
-        "vec1u8(0u8) - vec1u8(1u8)",
-        "vec1i32(2147483647) * 2",
-        "vec1i32(7) / 0",
-        "vec1i32(-2147483648) / -1",
+fn integer_division_by_zero() {
+    for source in [
+        "fn main() -> i32 { 1 / 0 }",
+        "fn main() { vec1i32(7) / 0; }",
+        "fn main() { mat1x1i32(vec1i32(7)) / 0; }",
     ] {
-        let mut engine = MusubuEngine::new();
-        let source = alloc::format!("fn main() {{ {expression}; }}");
-        assert!(compile(&mut engine, &source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{expression}");
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::DivisionByZero),
+            "{source}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn integer_arithmetic_overflow() {
+    for source in [
+        "fn main() -> i32 { 2147483647 + 1 }",
+        "fn main() -> i32 { -2147483648 - 1 }",
+        "fn main() -> i32 { 2147483647 * 2 }",
+        "fn main() -> i32 { -2147483648 / -1 }",
+        "fn main() { vec1i8(127i8) + vec1i8(1i8); }",
+        "fn main() { vec1u8(0u8) - vec1u8(1u8); }",
+        "fn main() { vec1i32(2147483647) * 2; }",
+        "fn main() { vec1i32(-2147483648) / -1; }",
+        "fn main() { mat1x1i8(vec1i8(127i8)) + mat1x1i8(vec1i8(1i8)); }",
+        "fn main() { mat1x1u8(vec1u8(0u8)) - mat1x1u8(vec1u8(1u8)); }",
+        "fn main() { mat1x1i8(vec1i8(100i8)) * mat1x1i8(vec1i8(2i8)); }",
+        "fn main() { mat2x1i8(vec1i8(100i8), vec1i8(100i8)) * mat1x2i8(vec2i8(1i8,1i8)); }",
+        "fn main() { mat1x1i32(vec1i32(-2147483648)) / -1; }",
+    ] {
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::ArithmeticOverflow),
+            "{source}: {error:?}"
+        );
     }
 }
 
@@ -68,26 +99,11 @@ fn mat_runtime_bounds_errors() {
         "fn main() { let mut m = mat1x1i32(vec1i32(1)); let i = 1; m[i][0] += 7; }",
         "fn main() { let m = mat1x1i32(vec1i32(1)); let i = 18446744073709551615u64; m[i]; }",
     ] {
-        let mut engine = MusubuEngine::new();
-        assert!(compile(&mut engine, source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{source}");
-    }
-}
-
-#[test]
-fn mat_integer_arithmetic_errors() {
-    for expression in [
-        "mat1x1i8(vec1i8(127i8)) + mat1x1i8(vec1i8(1i8))",
-        "mat1x1u8(vec1u8(0u8)) - mat1x1u8(vec1u8(1u8))",
-        "mat1x1i8(vec1i8(100i8)) * mat1x1i8(vec1i8(2i8))",
-        "mat2x1i8(vec1i8(100i8), vec1i8(100i8)) * mat1x2i8(vec2i8(1i8,1i8))",
-        "mat1x1i32(vec1i32(7)) / 0",
-        "mat1x1i32(vec1i32(-2147483648)) / -1",
-    ] {
-        let mut engine = MusubuEngine::new();
-        let source = alloc::format!("fn main() {{ {expression}; }}");
-        assert!(compile(&mut engine, &source), "{}", engine.compile_error());
-        assert!(engine.run_function(0, vec![]).is_err(), "{expression}");
+        let error = execution_error(source);
+        assert!(
+            matches!(error, VMError::IndexOutOfBounds),
+            "{source}: {error:?}"
+        );
     }
 }
 
