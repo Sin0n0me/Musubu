@@ -8,7 +8,6 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use musubu_engine::MusubuEngine;
 use musubu_ir_compiler::compile_module;
-use musubu_lexer::{errors::TokenizeError, tokenize};
 use musubu_parser::parse;
 use musubu_resolve::resolve_unordered;
 
@@ -35,17 +34,7 @@ pub fn compile_with_filename(engine: &mut MusubuEngine, filename: &str, code: &s
 fn build_program(filename: &str, code: &str) -> Result<MusubuEngine, String> {
     let render =
         |(start, end), message: &str| diagnostic::render(filename, code, start, end, message);
-    let tokens = tokenize(code).map_err(|error| {
-        let range = match &error {
-            TokenizeError::InvalidCharacters { c, position }
-            | TokenizeError::UnusableWhitespace { c, position } => {
-                (*position, position + c.len_utf8())
-            }
-            TokenizeError::NotSymbol => (0, 0),
-        };
-        render(range, &error.to_string())
-    })?;
-    let ast_items = parse(&tokens).map_err(|error| {
+    let ast_items = parse(code).map_err(|error| {
         let range = error.range().unwrap_or((code.len(), code.len()));
         render(range, &error.to_string())
     })?;
