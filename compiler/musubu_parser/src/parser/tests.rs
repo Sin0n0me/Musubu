@@ -5,308 +5,44 @@
 mod parser_cases {
     use crate::errors::ParseError;
 
-    use alloc::boxed::Box;
-    use alloc::string::{String, ToString};
-    use alloc::vec::Vec;
-    use alloc::{format, vec};
+    use alloc::{format, string::String, vec::Vec};
     use musubu_ast::*;
     use musubu_primitive::*;
-    use musubu_span::*;
+    use musubu_span::SpannedAsRef;
 
-    const DUMMY_SPAN: Span = Span {
-        file_id: 0,
-        start: 0,
-        end: 0,
-    };
-
-    fn sp<T>(node: T) -> Spanned<T> {
-        Spanned {
-            node,
-            span: DUMMY_SPAN,
-        }
+    fn assert_identifier(expr: &Expression, name: &str) {
+        let Expression::Path(path) = expr else {
+            panic!("expected identifier {name}, got {expr:?}");
+        };
+        let [segment] = path.node.segments.as_slice() else {
+            panic!("expected a single path segment for {name}");
+        };
+        assert_eq!(segment.node.ident, name);
+        assert!(segment.node.arguments.is_empty());
     }
 
-    fn sp_box<T>(node: T) -> SpannedBox<T> {
-        Spanned {
-            node: Box::new(node),
-            span: DUMMY_SPAN,
-        }
+    fn assert_integer(expr: &Expression, expected: &str) {
+        let Expression::Literal(literal) = expr else {
+            panic!("expected literal {expected}, got {expr:?}");
+        };
+        assert_eq!(
+            literal.node,
+            Literal::Integer {
+                value: expected.into(),
+                value_type: TypeKind::Primitive(PrimitiveType::default_integer()),
+            }
+        );
     }
 
-    fn eq_expr(a: &Expression, b: &Expression) -> bool {
-        use Expression::*;
-
-        match (a, b) {
-            (Literal(a), Literal(b)) => a.node == b.node,
-
-            (Path(a), Path(b)) => eq_path(&a.node, &b.node),
-
-            (
-                Binary {
-                    operator: op1,
-                    left: l1,
-                    right: r1,
-                },
-                Binary {
-                    operator: op2,
-                    left: l2,
-                    right: r2,
-                },
-            ) => op1 == op2 && eq_expr(&l1.node, &l2.node) && eq_expr(&r1.node, &r2.node),
-
-            (
-                Assign {
-                    operator: op1,
-                    left: l1,
-                    right: r1,
-                },
-                Assign {
-                    operator: op2,
-                    left: l2,
-                    right: r2,
-                },
-            ) => op1 == op2 && eq_expr(&l1.node, &l2.node) && eq_expr(&r1.node, &r2.node),
-
-            (
-                Comparison {
-                    operator: op1,
-                    left: l1,
-                    right: r1,
-                },
-                Comparison {
-                    operator: op2,
-                    left: l2,
-                    right: r2,
-                },
-            ) => op1 == op2 && eq_expr(&l1.node, &l2.node) && eq_expr(&r1.node, &r2.node),
-
-            (
-                Logical {
-                    operator: op1,
-                    left: l1,
-                    right: r1,
-                },
-                Logical {
-                    operator: op2,
-                    left: l2,
-                    right: r2,
-                },
-            ) => op1 == op2 && eq_expr(&l1.node, &l2.node) && eq_expr(&r1.node, &r2.node),
-
-            (Array { elements: e1 }, Array { elements: e2 }) => eq_array(e1, e2),
-
-            (
-                Call {
-                    function: f1,
-                    arguments: a1,
-                },
-                Call {
-                    function: f2,
-                    arguments: a2,
-                },
-            ) => {
-                eq_expr(&f1.node, &f2.node)
-                    && a1.len() == a2.len()
-                    && a1.iter().zip(a2).all(|(x, y)| eq_expr(&x.node, &y.node))
-            }
-
-            (
-                FieldAccess {
-                    parent: p1,
-                    field_name: f1,
-                },
-                FieldAccess {
-                    parent: p2,
-                    field_name: f2,
-                },
-            ) => f1 == f2 && eq_expr(&p1.node, &p2.node),
-
-            (MethodCall(m1), MethodCall(m2)) => {
-                m1.name == m2.name
-                    && m1.params.len() == m2.params.len()
-                    && m1
-                        .params
-                        .iter()
-                        .zip(&m2.params)
-                        .all(|(a, b)| eq_expr(&a.node, &b.node))
-            }
-
-            (
-                Index {
-                    parent: p1,
-                    index: i1,
-                },
-                Index {
-                    parent: p2,
-                    index: i2,
-                },
-            ) => eq_expr(&p1.node, &p2.node) && eq_expr(&i1.node, &i2.node),
-
-            (Block(s1), Block(s2)) => {
-                s1.len() == s2.len() && s1.iter().zip(s2).all(|(a, b)| eq_stmt(&a.node, &b.node))
-            }
-
-            (Loop(l1), Loop(l2)) => eq_loop(&l1.node, &l2.node),
-
-            (
-                If {
-                    condition: c1,
-                    then_body: t1,
-                    else_body: e1,
-                },
-                If {
-                    condition: c2,
-                    then_body: t2,
-                    else_body: e2,
-                },
-            ) => {
-                eq_expr(&c1.node, &c2.node)
-                    && eq_expr(&t1.node, &t2.node)
-                    && match (e1, e2) {
-                        (Some(a), Some(b)) => eq_expr(&a.node, &b.node),
-                        (None, None) => true,
-                        _ => false,
-                    }
-            }
-
-            (Continue { label: l1 }, Continue { label: l2 }) => l1 == l2,
-
-            (
-                Break {
-                    label: l1,
-                    expression: e1,
-                },
-                Break {
-                    label: l2,
-                    expression: e2,
-                },
-            ) => {
-                l1 == l2
-                    && match (e1, e2) {
-                        (Some(a), Some(b)) => eq_expr(&a.node, &b.node),
-                        (None, None) => true,
-                        _ => false,
-                    }
-            }
-
-            (Return(a), Return(b)) => match (a, b) {
-                (Some(a), Some(b)) => eq_expr(&a.node, &b.node),
-                (None, None) => true,
-                _ => false,
-            },
-
-            _ => false,
-        }
-    }
-
-    fn eq_path(a: &Path, b: &Path) -> bool {
-        a.segments.len() == b.segments.len()
-            && a.segments.iter().zip(&b.segments).all(|(x, y)| {
-                x.node.ident == y.node.ident && x.node.arguments.len() == y.node.arguments.len()
-            })
-    }
-
-    fn eq_stmt(a: &Statement, b: &Statement) -> bool {
-        match (a, b) {
-            (Statement::Semicolon, Statement::Semicolon) => true,
-
-            (Statement::Expression(a), Statement::Expression(b)) => eq_expr(&a.node, &b.node),
-
-            (
-                Statement::Let {
-                    name: n1,
-                    initializer: i1,
-                    ..
-                },
-                Statement::Let {
-                    name: n2,
-                    initializer: i2,
-                    ..
-                },
-            ) => {
-                n1.node == n2.node
-                    && match (i1, i2) {
-                        (Some(a), Some(b)) => eq_expr(&a.node, &b.node),
-                        (None, None) => true,
-                        _ => false,
-                    }
-            }
-
-            (Statement::Item(a), Statement::Item(b)) => a.node == b.node,
-
-            _ => false,
-        }
-    }
-
-    fn eq_loop(a: &LoopExpr, b: &LoopExpr) -> bool {
-        match (a, b) {
-            (
-                LoopExpr::While {
-                    condition: c1,
-                    body: b1,
-                },
-                LoopExpr::While {
-                    condition: c2,
-                    body: b2,
-                },
-            ) => eq_expr(&c1.node, &c2.node) && eq_expr(&b1.node, &b2.node),
-
-            (
-                LoopExpr::For {
-                    pattern: p1,
-                    iterator: i1,
-                    body: b1,
-                },
-                LoopExpr::For {
-                    pattern: p2,
-                    iterator: i2,
-                    body: b2,
-                },
-            ) => p1.node == p2.node && eq_expr(&i1.node, &i2.node) && eq_expr(&b1.node, &b2.node),
-
-            (LoopExpr::Loop { body: b1 }, LoopExpr::Loop { body: b2 }) => {
-                eq_expr(&b1.node, &b2.node)
-            }
-
-            _ => false,
-        }
-    }
-
-    fn eq_array(a: &ArrayElements, b: &ArrayElements) -> bool {
-        match (a, b) {
-            (ArrayElements::List(a), ArrayElements::List(b)) => {
-                a.len() == b.len() && a.iter().zip(b).all(|(x, y)| eq_expr(&x.node, &y.node))
-            }
-
-            (
-                ArrayElements::Repeat {
-                    value: v1,
-                    count: c1,
-                },
-                ArrayElements::Repeat {
-                    value: v2,
-                    count: c2,
-                },
-            ) => eq_expr(&v1.node, &v2.node) && eq_expr(&c1.node, &c2.node),
-
-            _ => false,
-        }
-    }
-
-    fn int_lit(v: &str) -> Expression {
-        Expression::Literal(sp(Literal::Integer {
-            value: v.to_string(),
-            value_type: TypeKind::Primitive(PrimitiveType::default_integer()),
-        }))
-    }
-
-    fn ident_expr(name: &str) -> Expression {
-        Expression::Path(sp(Path {
-            segments: vec![sp(PathSegment {
-                ident: name.to_string(),
-                arguments: vec![],
-            })],
-        }))
+    fn only_expression(block: &Expression) -> &Expression {
+        let Expression::Block(statements) = block else {
+            panic!("expected a block, got {block:?}");
+        };
+        assert_eq!(statements.len(), 1, "{block:?}");
+        let Statement::Expression(expr) = &statements[0].node else {
+            panic!("expected an expression, got {block:?}");
+        };
+        &expr.node
     }
 
     fn parsed(source: &str) -> ASTNode {
@@ -344,22 +80,21 @@ mod parser_cases {
             panic!();
         };
 
-        let body = body.unwrap();
-
-        let Expression::Block(statements) = *body.node else {
-            panic!();
+        let Expression::Block(statements) = *body.unwrap().node else {
+            panic!("expected function body");
         };
-
         statements.into_iter().map(|s| s.node).collect()
     }
 
-    fn extract_first(node: ASTNode) -> Statement {
-        extract(node)[0].clone()
+    fn single_statement(node: ASTNode) -> Statement {
+        let mut statements = extract(node);
+        assert_eq!(statements.len(), 1);
+        statements.pop().unwrap()
     }
 
     //
-    fn extract_first_expr(node: ASTNode) -> Expression {
-        let statement = extract_first(node);
+    fn single_expression(node: ASTNode) -> Expression {
+        let statement = single_statement(node);
         let Statement::Expression(expr) = statement else {
             panic!("{statement:#?}");
         };
@@ -372,126 +107,116 @@ mod parser_cases {
     // =========================
 
     #[test]
-    fn test_binary_expression() {
-        let node = extract_first_expr(parsed_fn("1 + 2;"));
-
-        let expected = Expression::Binary {
+    fn multiplication_binds_tighter_than_addition() {
+        let Expression::Binary {
             operator: BinaryOperator::Addition,
-            left: sp_box(int_lit("1")),
-            right: sp_box(int_lit("2")),
-        };
-
-        assert!(eq_expr(&node, &expected));
-    }
-
-    #[test]
-    fn test_operator_precedence() {
-        let node = extract_first_expr(parsed_fn("1 + 2 * 3;"));
-        let expected = Expression::Binary {
-            operator: BinaryOperator::Addition,
-            left: sp_box(int_lit("1")),
-            right: sp_box(Expression::Binary {
-                operator: BinaryOperator::Multiply,
-                left: sp_box(int_lit("2")),
-                right: sp_box(int_lit("3")),
-            }),
-        };
-
-        assert!(eq_expr(&node, &expected));
-    }
-
-    #[test]
-    fn test_assign_expression() {
-        let node = extract_first_expr(parsed_fn("a = 10;"));
-        let expected = Expression::Assign {
-            operator: AssignOperator::Assign,
-            left: sp_box(ident_expr("a")),
-            right: sp_box(int_lit("10")),
-        };
-
-        assert!(eq_expr(&node, &expected));
-    }
-
-    #[test]
-    fn test_comparison_expression() {
-        let node = extract_first_expr(parsed_fn("a == b;"));
-        let expected = Expression::Comparison {
-            operator: ComparisonOperator::Equal,
-            left: sp_box(ident_expr("a")),
-            right: sp_box(ident_expr("b")),
-        };
-
-        assert!(eq_expr(&node, &expected));
-    }
-
-    // =========================
-    // If variations
-    // =========================
-
-    #[test]
-    fn test_if_expression() {
-        let node = extract_first_expr(parsed_fn("if a { b; }"));
-        let Expression::If { condition, .. } = node else {
-            panic!();
-        };
-
-        assert!(eq_expr(&condition.node, &ident_expr("a")));
-    }
-
-    #[test]
-    fn test_if_else_basic() {
-        let node = extract_first_expr(parsed_fn("if a { b; } else { c; }"));
-
-        let Expression::If {
-            condition,
-            then_body,
-            else_body,
-        } = node
+            left,
+            right,
+        } = single_expression(parsed_fn("1 + 2 * 3;"))
         else {
-            panic!();
+            panic!("expected addition");
         };
+        assert_integer(&left.node, "1");
+        let Expression::Binary {
+            operator: BinaryOperator::Multiply,
+            left,
+            right,
+        } = *right.node
+        else {
+            panic!("expected multiplication on the right");
+        };
+        assert_integer(&left.node, "2");
+        assert_integer(&right.node, "3");
+    }
 
-        assert!(eq_expr(&condition.node, &ident_expr("a")));
+    #[test]
+    fn distinguishes_assignment_and_equality() {
+        let assign = single_expression(parsed_fn("a = 10;"));
+        let Expression::Assign {
+            operator: AssignOperator::Assign,
+            left,
+            right,
+        } = assign
+        else {
+            panic!("expected assignment");
+        };
+        assert_identifier(&left.node, "a");
+        assert_integer(&right.node, "10");
 
-        let Expression::Block(then_stmts) = &*then_body.node else {
-            panic!();
+        let equal = single_expression(parsed_fn("a == b;"));
+        let Expression::Comparison {
+            operator: ComparisonOperator::Equal,
+            left,
+            right,
+        } = equal
+        else {
+            panic!("expected equality");
         };
-        let Statement::Expression(expr) = &then_stmts[0].node else {
-            panic!();
-        };
-        assert!(eq_expr(&expr.node, &ident_expr("b")));
+        assert_identifier(&left.node, "a");
+        assert_identifier(&right.node, "b");
+    }
 
-        let else_body = else_body.unwrap();
-        let Expression::Block(else_stmts) = &*else_body.node else {
-            panic!();
-        };
-        let Statement::Expression(expr) = &else_stmts[0].node else {
-            panic!();
-        };
-        assert!(eq_expr(&expr.node, &ident_expr("c")));
+    #[test]
+    fn parses_each_branch_of_if_chains() {
+        for (source, branches, fallback) in [
+            ("if a { b; }", &[("a", "b")][..], None),
+            ("if a { b; } else { c; }", &[("a", "b")], Some("c")),
+            (
+                "if a { b; } else if c { d; } else { e; }",
+                &[("a", "b"), ("c", "d")],
+                Some("e"),
+            ),
+            (
+                "if a { b; } else if c { d; } else if e { f; } else { g; }",
+                &[("a", "b"), ("c", "d"), ("e", "f")],
+                Some("g"),
+            ),
+        ] {
+            let root = single_expression(parsed_fn(source));
+            let mut current = Some(&root);
+            for &(condition_name, body_name) in branches {
+                let Some(Expression::If {
+                    condition,
+                    then_body,
+                    else_body,
+                }) = current
+                else {
+                    panic!("missing branch for {condition_name} in {source}");
+                };
+                assert_identifier(&condition.node, condition_name);
+                assert_identifier(only_expression(&then_body.node), body_name);
+                current = else_body.as_ref().map(|expr| expr.node.as_ref());
+            }
+            match (current, fallback) {
+                (Some(block), Some(name)) => assert_identifier(only_expression(block), name),
+                (None, None) => {}
+                _ => panic!("unexpected final branch in {source}"),
+            }
+        }
     }
 
     #[test]
     fn test_if_nested() {
-        let node = extract_first_expr(parsed_fn("if a { if b { c; } }"));
-
-        let Expression::If { then_body, .. } = node else {
-            panic!();
+        let node = single_expression(parsed_fn("if a { if b { c; } }"));
+        let Expression::If {
+            condition,
+            then_body,
+            ..
+        } = node
+        else {
+            panic!("expected outer if");
         };
-
-        let Expression::Block(stmts) = &*then_body.node else {
-            panic!();
+        assert_identifier(&condition.node, "a");
+        let Expression::If {
+            condition,
+            then_body,
+            ..
+        } = only_expression(&then_body.node)
+        else {
+            panic!("expected nested if");
         };
-
-        let Statement::Expression(inner) = &stmts[0].node else {
-            panic!();
-        };
-
-        let Expression::If { condition, .. } = &*inner.node else {
-            panic!();
-        };
-
-        assert!(eq_expr(&condition.node, &ident_expr("b")));
+        assert_identifier(&condition.node, "b");
+        assert_identifier(only_expression(&then_body.node), "c");
     }
 
     #[test]
@@ -500,6 +225,7 @@ mod parser_cases {
             "if a == b { let a = 1; } if c != d { let b = 2; } ",
         ));
 
+        assert_eq!(statements.len(), 2);
         for statement in statements {
             let Statement::Expression(expr) = statement else {
                 panic!("{statement:#?}");
@@ -517,49 +243,8 @@ mod parser_cases {
     }
 
     #[test]
-    fn test_if_else_if_chain() {
-        let node = extract_first_expr(parsed_fn("if a { b; } else if c { d; } else { e; }"));
-
-        let Expression::If {
-            condition,
-            else_body,
-            ..
-        } = node
-        else {
-            panic!();
-        };
-
-        assert!(eq_expr(&condition.node, &ident_expr("a")));
-
-        // else if
-        let else_body = else_body.unwrap();
-        let Expression::If {
-            condition: cond2,
-            else_body: else2,
-            ..
-        } = &*else_body.node
-        else {
-            panic!();
-        };
-
-        assert!(eq_expr(&cond2.node, &ident_expr("c")));
-
-        // final else
-        let else2 = else2.as_ref().unwrap();
-        let Expression::Block(stmts) = &*else2.node else {
-            panic!();
-        };
-
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!();
-        };
-
-        assert!(eq_expr(&expr.node, &ident_expr("e")));
-    }
-
-    #[test]
     fn test_if_complex_condition() {
-        let node = extract_first_expr(parsed_fn("if a + b * c == d { e; }"));
+        let node = single_expression(parsed_fn("if a + b * c == d { e; }"));
 
         let Expression::If { condition, .. } = node else {
             panic!();
@@ -573,7 +258,7 @@ mod parser_cases {
 
     #[test]
     fn test_if_with_logical_condition() {
-        let node = extract_first_expr(parsed_fn("if a && b || c { d; }"));
+        let node = single_expression(parsed_fn("if a && b || c { d; }"));
 
         let Expression::If { condition, .. } = node else {
             panic!();
@@ -586,40 +271,8 @@ mod parser_cases {
     }
 
     #[test]
-    fn test_if_deep_nested_else_if() {
-        let node = extract_first_expr(parsed_fn(
-            "if a { b; } else if c { d; } else if e { f; } else { g; }",
-        ));
-
-        let Expression::If { else_body, .. } = node else {
-            panic!();
-        };
-
-        // 1段目 else-if
-        let Expression::If { else_body, .. } = *else_body.unwrap().node else {
-            panic!();
-        };
-
-        // 2段目 else-if
-        let Expression::If { else_body, .. } = *else_body.unwrap().node else {
-            panic!();
-        };
-
-        // 最終 else
-        let Expression::Block(stmts) = *else_body.unwrap().node else {
-            panic!();
-        };
-
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!();
-        };
-
-        assert!(eq_expr(&expr.node, &ident_expr("g")));
-    }
-
-    #[test]
     fn test_loop_while() {
-        let node = extract_first_expr(parsed_fn("while a { b; }"));
+        let node = single_expression(parsed_fn("while a { b; }"));
         let Expression::Loop(loop_expr) = node else {
             panic!();
         };
@@ -628,12 +281,12 @@ mod parser_cases {
             panic!();
         };
 
-        assert!(eq_expr(&condition.node, &ident_expr("a")));
+        assert_identifier(&condition.node, "a");
     }
 
     #[test]
     fn test_loop_for() {
-        let node = extract_first_expr(parsed_fn("for a in b { c; }"));
+        let node = single_expression(parsed_fn("for a in b { c; }"));
 
         let Expression::Loop(loop_expr) = node else {
             panic!();
@@ -652,13 +305,13 @@ mod parser_cases {
 
     #[test]
     fn test_return_expression() {
-        let node = extract_first_expr(parsed_fn("return 10;"));
+        let node = single_expression(parsed_fn("return 10;"));
         let Expression::Return(expr) = node else {
             panic!();
         };
 
         let expr = expr.unwrap();
-        assert!(eq_expr(&expr.node, &int_lit("10")));
+        assert_integer(&expr.node, "10");
     }
 
     // =========================
@@ -667,7 +320,7 @@ mod parser_cases {
 
     #[test]
     fn test_let_statement() {
-        let node = extract_first(parsed_fn("let a = 10;"));
+        let node = single_statement(parsed_fn("let a = 10;"));
         let Statement::Let {
             name, initializer, ..
         } = node
@@ -682,43 +335,38 @@ mod parser_cases {
         assert_eq!(ident, "a");
 
         let initializer = initializer.unwrap();
-        assert!(eq_expr(&initializer.node, &int_lit("10")));
+        assert_integer(&initializer.node, "10");
     }
 
     #[test]
-    fn test_nested_blocks() {
-        let statements = extract(parsed_fn("{{{{{{{{{{{{{{{{}}}}}}}}}}}}}}}}"));
-        let mut stack: Vec<&Statement> = statements.iter().collect();
+    fn distinguishes_nested_and_sibling_blocks() {
+        const COUNT: usize = 16;
+        let nested = parsed_fn(&format!("{}{}", "{".repeat(COUNT), "}".repeat(COUNT)));
+        let mut block = single_expression(nested);
+        for depth in 1..=COUNT {
+            let Expression::Block(mut statements) = block else {
+                panic!("expected a block at depth {depth}");
+            };
+            if depth == COUNT {
+                assert!(statements.is_empty());
+                break;
+            }
+            assert_eq!(statements.len(), 1, "depth {depth}");
+            let Statement::Expression(expr) = statements.pop().unwrap().node else {
+                panic!("missing nested expression at depth {depth}");
+            };
+            block = *expr.node;
+        }
 
-        while let Some(statement) = stack.pop() {
+        let siblings = extract(parsed_fn(&"{}".repeat(COUNT)));
+        assert_eq!(siblings.len(), COUNT);
+        for statement in siblings {
             let Statement::Expression(expr) = statement else {
-                panic!("{statement:#?}");
+                panic!("expected an empty block");
             };
-            let Expression::Block(inner_statements) = expr.get_node() else {
-                panic!("{statement:#?}");
-            };
-            stack.extend(inner_statements.iter().map(|s| &s.node));
+            assert!(matches!(*expr.node, Expression::Block(ref body) if body.is_empty()));
         }
     }
-
-    #[test]
-    fn test_multi_blocks() {
-        let statements = extract(parsed_fn("{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}"));
-
-        for statement in statements {
-            let Statement::Expression(expr) = statement else {
-                panic!("{statement:#?}");
-            };
-            let Expression::Block(innser) = expr.get_node() else {
-                panic!("{expr:#?}");
-            };
-            assert!(innser.is_empty());
-        }
-    }
-
-    // =========================
-    // Item
-    // =========================
 
     #[test]
     fn test_function_item() {
@@ -767,20 +415,10 @@ mod parser_cases {
         assert_eq!(path.node.segments[0].node.ident, "i32");
 
         let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
+        let Expression::Return(Some(inner)) = only_expression(&body.node) else {
+            panic!("expected a return value");
         };
-
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!()
-        };
-
-        let Expression::Return(Some(inner)) = &*expr.node else {
-            panic!()
-        };
-
-        assert!(eq_expr(&inner.node, &ident_expr("a")));
+        assert_identifier(&inner.node, "a");
     }
 
     #[test]
@@ -795,47 +433,30 @@ mod parser_cases {
         };
 
         assert_eq!(params.len(), 2);
-
         let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
+        let Expression::Binary {
+            operator,
+            left,
+            right,
+        } = only_expression(&body.node)
+        else {
+            panic!("expected a binary expression");
         };
-
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!()
-        };
-
-        let Expression::Binary { operator, .. } = &*expr.node else {
-            panic!()
-        };
-
         assert_eq!(*operator, BinaryOperator::Addition);
+        assert_identifier(&left.node, "a");
+        assert_identifier(&right.node, "b");
     }
 
     #[test]
     fn test_function_with_let_and_return() {
-        let node = parsed("fn f(a: i32) -> i32 { let x = a * 2; return x; }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
-        };
-        let Item::Function { body, .. } = item.node else {
-            panic!()
-        };
-
-        let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
-        };
+        let stmts = extract(parsed("fn f(a: i32) -> i32 { let x = a * 2; return x; }"));
 
         assert_eq!(stmts.len(), 2);
 
         // let
         let Statement::Let {
             name, initializer, ..
-        } = &stmts[0].node
+        } = &stmts[0]
         else {
             panic!()
         };
@@ -852,7 +473,7 @@ mod parser_cases {
         assert_eq!(*operator, BinaryOperator::Multiply);
 
         // return
-        let Statement::Expression(expr) = &stmts[1].node else {
+        let Statement::Expression(expr) = &stmts[1] else {
             panic!()
         };
 
@@ -860,102 +481,57 @@ mod parser_cases {
             panic!()
         };
 
-        assert!(eq_expr(&inner.node, &ident_expr("x")));
+        assert_identifier(&inner.node, "x");
     }
 
     #[test]
     fn test_function_with_if() {
-        let node = parsed("fn f(a: i32) -> i32 { if a { return 1; } else { return 2; } }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
+        let node = parsed("fn f(a: bool) -> i32 { if a { return 1; } else { return 2; } }");
+        let Expression::If {
+            condition,
+            then_body,
+            else_body: Some(otherwise),
+        } = single_expression(node)
+        else {
+            panic!("expected if with both branches");
         };
-        let Item::Function { body, .. } = item.node else {
-            panic!()
-        };
-
-        let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
-        };
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!()
-        };
-        let Expression::If { condition, .. } = &*expr.node else {
-            panic!()
-        };
-
-        assert!(eq_expr(&condition.node, &ident_expr("a")));
+        assert_identifier(&condition.node, "a");
+        for (branch, expected) in [(then_body, "1"), (otherwise, "2")] {
+            let Expression::Return(Some(value)) = only_expression(&branch.node) else {
+                panic!("expected return {expected}");
+            };
+            assert_integer(&value.node, expected);
+        }
     }
 
     #[test]
     fn test_function_with_loop() {
-        let node = parsed("fn f() { loop { break; } }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
+        let Expression::Loop(loop_expr) = single_expression(parsed("fn f() { loop { break; } }"))
+        else {
+            panic!("expected loop expression");
         };
-        let Item::Function { body, .. } = item.node else {
-            panic!()
+        let LoopExpr::Loop { body } = loop_expr.node else {
+            panic!("expected unconditional loop");
         };
-
-        let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
-        };
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!()
-        };
-        let Expression::Loop(loop_expr) = &*expr.node else {
-            panic!()
-        };
-        let LoopExpr::Loop { body } = &loop_expr.node else {
-            panic!()
-        };
-        let Expression::Block(inner) = &*body.node else {
-            panic!()
-        };
-        let Statement::Expression(expr) = &inner[0].node else {
-            panic!()
-        };
-        let Expression::Break { .. } = &*expr.node else {
-            panic!()
-        };
+        assert!(matches!(
+            only_expression(&body.node),
+            Expression::Break { .. }
+        ));
     }
 
     #[test]
     fn test_function_with_call() {
-        let node = parsed("fn f() { foo(1, 2); }");
-
-        let ASTNode::Item { item, .. } = node else {
-            panic!()
-        };
-        let Item::Function { body, .. } = item.node else {
-            panic!()
-        };
-
-        let body = body.unwrap();
-
-        let Expression::Block(stmts) = *body.node else {
-            panic!()
-        };
-
-        let Statement::Expression(expr) = &stmts[0].node else {
-            panic!()
-        };
-
         let Expression::Call {
             function,
             arguments,
-        } = &*expr.node
+        } = single_expression(parsed("fn f() { foo(1, 2); }"))
         else {
-            panic!()
+            panic!("expected a function call");
         };
-
-        assert!(eq_expr(&function.node, &ident_expr("foo")));
+        assert_identifier(&function.node, "foo");
         assert_eq!(arguments.len(), 2);
+        assert_integer(&arguments[0].node, "1");
+        assert_integer(&arguments[1].node, "2");
     }
 
     #[test]
@@ -990,7 +566,7 @@ mod parser_cases {
 
     #[test]
     fn parses_tuple_binding_with_mutability() {
-        let Statement::Let { name, .. } = extract_first(parsed_fn("let (a, mut b) = (1, 2);"))
+        let Statement::Let { name, .. } = single_statement(parsed_fn("let (a, mut b) = (1, 2);"))
         else {
             panic!("expected a let statement");
         };
